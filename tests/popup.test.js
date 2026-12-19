@@ -152,12 +152,15 @@ describe('Pure Functions', () => {
 describe('Storage Functions', () => {
     describe('loadLanguageData', () => {
         test.each([
-            ['ja', { ja: { words: { test: {} }, settings: { voice: 'ja-JP' } } }, { words: { test: {} }, settings: { voice: 'ja-JP' } }],
-            ['ja', {}, { words: japaneseDictionary.words, settings: japaneseDictionary.settings }],
-            ['xx', {}, { words: {}, settings: { voice: 'xx-XX' } }]
-        ])('loadLanguageData(%p) with storage %p => %p', async (lang, storage, expected) => {
+            ['ja', { ja: { words: { test: { native: 't' } }, settings: { voice: 'ja-JP' } } }, { test: 't' }, { voice: 'ja-JP' }],
+            ['ja', {}, { hello: 'こんにちは' }, japaneseDictionary.settings],
+            ['xx', {}, {}, { voice: 'xx-XX' }],
+        ])('loadLanguageData(%p) with storage %p shows %p', async (lang, storage, words, settings) => {
             useStore(storage);
-            expect(await loadLanguageData(lang)).toEqual(expected);
+            const data = await loadLanguageData(lang);
+            expect(Object.fromEntries(Object.entries(data.words).map(([k, w]) => [k, w.native]))).toEqual(words);
+            expect(data.settings).toEqual(settings);
+            expect(data.version).toBe(2);
         });
     });
 
@@ -165,13 +168,11 @@ describe('Storage Functions', () => {
         test('adds to what is in storage, not a stale copy', async () => {
             useStore({ ja: { words: { existing: { native: 'x', viewCount: 9 } }, settings: { voice: 'ja-JP' } } });
             expect(await addWord('ja', 'test', 'テスト', 'てすと')).toEqual({ error: null });
-            expect(store.ja).toEqual({
-                words: {
-                    existing: { native: 'x', viewCount: 9 },
-                    test: { native: 'テスト', ruby: 'てすと', viewCount: 0 }
-                },
-                settings: { voice: 'ja-JP' }
+            expect(store.ja.items).toEqual({
+                x: expect.objectContaining({ keys: ['existing'], viewCount: 9 }),
+                テスト: expect.objectContaining({ keys: ['test'], reading: 'てすと', viewCount: 0 }),
             });
+            expect(store.ja.settings).toEqual({ voice: 'ja-JP' });
         });
 
         test('writes through the background, which serialises vocabulary writes', async () => {
@@ -186,7 +187,7 @@ describe('Storage Functions', () => {
             const existing = { native: 'テスト', ruby: 'てすと', viewCount: 50, kanjiViewCounts: { '漢': 3 } };
             useStore({ ja: { words: { test: existing }, settings: {} } });
             expect(await addWord('ja', 'test', 'テスト2', 'てすと2')).toEqual({ error: MESSAGES.WORD_EXISTS });
-            expect(store.ja.words.test).toBe(existing);
+            expect(store.ja).toEqual({ words: { test: existing }, settings: {} });
             expect(browser.storage.local.set).not.toHaveBeenCalled();
         });
     });
@@ -344,7 +345,7 @@ describe('DOM Functions', () => {
             expect(inputs.newEnglish.value).toBe('');
             expect(inputs.newTranslation.value).toBe('');
             expect(inputs.newFurigana.value).toBe('');
-            expect(store.ja.words.test).toEqual({ native: 'テスト', ruby: 'てすと', viewCount: 0 });
+            expect(store.ja.items.テスト).toMatchObject({ keys: ['test'], reading: 'てすと', viewCount: 0 });
         });
 
         test('shows an inline error when the word is invalid', async () => {
@@ -448,12 +449,12 @@ describe('DOM Functions', () => {
 
         test('deleting shows an undo message that is text, not HTML', async () => {
             useStore({ ja: { words: { [XSS]: { native: 'x' } }, settings: {} } });
-            renderWords('ja', store.ja);
+            renderWords('ja', await loadLanguageData('ja'));
 
             wordList.querySelector('.delete-btn').click();
             await new Promise(resolve => setTimeout(resolve, 0));
 
-            expect(store.ja.words).toEqual({});
+            expect(store.ja.items.x).toMatchObject({ keys: [], retired: true });
             expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: 'UPDATE_VOCAB', lang: 'ja', update: { words: { [XSS]: null } } });
             expect(document.querySelector('img')).toBeNull();
             expect(document.querySelector('.undo-message span').textContent).toBe(`"${XSS}" deleted`);

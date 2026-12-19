@@ -52,8 +52,9 @@ test('one-shot messages get a response through runtime.onMessage', async () => {
 test('vocabulary writes go through the background', async () => {
     browser.storage.local.get.mockResolvedValue({});
     const { data } = await sendMessage({ type: 'UPDATE_VOCAB', lang: 'xx', update: { words: { cat: { native: 'c' } } } });
-    expect(data.words).toEqual({ cat: { native: 'c' } });
-    expect(browser.storage.local.set).toHaveBeenCalledWith({ xx: data });
+    expect(data.words.cat).toMatchObject({ native: 'c', item: 'c' });
+    const { words, ...stored } = data;
+    expect(browser.storage.local.set).toHaveBeenCalledWith({ xx: stored, 'outbox:xx': [] });
 });
 
 test('icon state reads token usage for the configured llmModel', async () => {

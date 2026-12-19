@@ -1,6 +1,7 @@
 import "../lib/browser.js";
 import { defaultDictionaries } from "../lib/defaultDictionaries.js";
 import { withDefaults } from "../lib/languageData.js";
+import { wordsView } from "../lib/items.js";
 import {
   getAvailableModels,
   chooseModels,
@@ -67,8 +68,10 @@ export const validateNewWord = (en, translation, words) => {
 export const clearInputs = (...inputs) =>
   inputs.forEach((input) => (input.value = ""));
 
-export const loadLanguageData = async (lang) =>
-  withDefaults(lang, (await browser.storage.local.get(lang))[lang]);
+export const loadLanguageData = async (lang) => {
+  const data = withDefaults(lang, (await browser.storage.local.get(lang))[lang]);
+  return { ...data, words: wordsView(data) };
+};
 
 // Tabs bump view counts while the popup is open, so edits are sent as changes for the
 // background to apply in turn (see vocabStore.js), never as a saved copy.
@@ -681,8 +684,9 @@ async function importWords(file, fallbackLang, knownLangs) {
 
 async function exportWords(lang) {
   try {
-    const { words, settings } = await loadLanguageData(lang);
-    const exportData = { language: lang, words, settings, exportDate: new Date().toISOString() };
+    // `words` is what import reads; `items` keeps schedules and history fields.
+    const { words, items, settings } = await loadLanguageData(lang);
+    const exportData = { language: lang, words, items, settings, exportDate: new Date().toISOString() };
     const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = el("a", { href: url, download: `language-lens-words-${lang}-${getDateKey()}.json` });

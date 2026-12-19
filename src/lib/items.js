@@ -1,0 +1,112 @@
+// Vocabulary items, shared with the server's learn deck: an item's id is its native front,
+// with "#tag" only when two fronts collide (方 / 方#ほう). `keys` are the English words it
+// replaces. Pages still work in English keys, through wordsView.
+import { EMPTY_STATE, retrievability } from './fsrs.js';
+
+export const VERSION = 2;
+// Furigana stay until the reading has been remembered this long.
+export const RUBY_UNTIL_DAYS = 21;
+
+export const front = id => id.split('#')[0];
+
+// Keys and fronts are user text, "__proto__" included.
+export const put = (obj, key, value) => Object.defineProperty(obj, key, {
+    value, enumerable: true, writable: true, configurable: true,
+});
+
+const mergeWord = (item, key, word) => {
+    item.keys.push(key);
+    item.viewCount += word.viewCount ?? 0;
+    Object.entries(word.kanjiViewCounts ?? {}).forEach(([k, n]) => {
+        item.kanjiViewCounts = item.kanjiViewCounts ?? {};
+        item.kanjiViewCounts[k] = (item.kanjiViewCounts[k] ?? 0) + n;
+    });
+    if (typeof word.useKanji === 'boolean') item.useKanji = item.useKanji || word.useKanji;
+};
+
+export const newItem = ({ keys = [], reading, gloss, origin = 'user', ...rest } = {}) => ({
+    keys: [...keys],
+    ...(reading ? { reading } : {}),
+    gloss: gloss ?? keys.join(', '),
+    kind: 'word',
+    origin,
+    viewCount: 0,
+    ...rest,
+    base: null,
+    ...EMPTY_STATE,
+});
+
+/**
+ * Version 1 stored {words: {english: {native, ruby, viewCount, kanjiViewCounts, useKanji}}}.
+ * Words with the same native and reading become one item with several keys, their counts
+ * added up; a native already taken with another reading gets "#reading" (or "#english").
+ * No reviews are invented from view counts: items start unscheduled.
+ */
+export const migrate = stored => {
+    if (!stored || stored.version === VERSION) return stored;
+    const items = {};
+    Object.entries(stored.words ?? {}).forEach(([key, word]) => {
+        if (!word || typeof word !== 'object' || !word.native) return;
+        const reading = word.ruby || undefined;
+        const taken = Object.hasOwn(items, word.native) && items[word.native];
+        let id = word.native;
+        if (taken && taken.reading !== reading) id = `${word.native}#${reading ?? key}`;
+        if (!Object.hasOwn(items, id)) put(items, id, newItem({ reading, gloss: '' }));
+        mergeWord(items[id], key, word);
+    });
+    Object.values(items).forEach(item => {
+        item.gloss = item.keys.join(', ');
+    });
+    const { words, ...rest } = stored;
+    return { ...rest, version: VERSION, items };
+};
+
+const showKanji = item => item.useKanji ?? (item.stability ?? 0) >= RUBY_UNTIL_DAYS;
+
+/** English key -> what pages display: {native, ruby, useKanji, item, ...schedule}. */
+export const wordsView = data => {
+    const words = {};
+    Object.entries(data?.items ?? {}).forEach(([id, item]) => {
+        if (item.retired) return;
+        const word = {
+            native: front(id),
+            ...(item.reading ? { ruby: item.reading } : {}),
+            useKanji: showKanji(item),
+            item: id,
+            viewCount: item.viewCount ?? 0,
+            ...(item.kanjiViewCounts ? { kanjiViewCounts: item.kanjiViewCounts } : {}),
+            stability: item.stability ?? null,
+            difficulty: item.difficulty ?? null,
+            last_review: item.last_review ?? null,
+            due: item.due ?? null,
+        };
+        // A key shared by two items goes to the one that is needed more.
+        (item.keys ?? []).forEach(key => {
+            if (!Object.hasOwn(words, key) || needier(word, words[key]) < 0) put(words, key, word);
+        });
+    });
+    return words;
+};
+
+// 0: due, 1: never reviewed, 2: not due yet; then least retrievable.
+const urgency = (word, now) => {
+    const r = retrievability(word, now);
+    if (r === null) return [1, 0];
+    return [Date.parse(word.due) <= now ? 0 : 2, r];
+};
+
+const needier = (a, b, now = Date.now()) => {
+    const [ga, ra] = urgency(a, now);
+    const [gb, rb] = urgency(b, now);
+    return ga - gb || ra - rb;
+};
+
+/** Keys that may be shown now, most wanted first: every active item, ordered by its schedule. */
+export const eligibleKeys = ({ words }, now = Date.now()) => {
+    const ranked = new Map(Object.entries(words).map(([key, w]) => [key, urgency(w, now)]));
+    return [...ranked.keys()].sort((a, b) => {
+        const [ga, ra] = ranked.get(a);
+        const [gb, rb] = ranked.get(b);
+        return ga - gb || ra - rb || (a < b ? -1 : a > b ? 1 : 0);
+    });
+};

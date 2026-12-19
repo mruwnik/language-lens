@@ -1,8 +1,27 @@
-// The only writer of vocabulary data. Tabs and the popup each read-modify-write a whole
+// The only writer of vocabulary data. Tabs, the popup and sync each read-modify-write a whole
 // language entry, so without one serialised writer their updates overwrite each other.
+//
+// Storage per language: `[lang]` holds {version, items, settings} (see items.js) and
+// `outbox:<lang>` the learning events and explicit edits not yet accepted by the server.
+// An item's schedule is fold(its outbox events, item.base): base is the server's state once
+// synced, otherwise empty, so standalone the outbox is the item's whole history.
 import { withDefaults } from '../lib/languageData.js';
+import { fold, localDay, isoLocal } from '../lib/fsrs.js';
+import { front, newItem, put, wordsView } from '../lib/items.js';
 
-export const MIN_KANJI_VIEW_COUNT = 35;
+export const outboxKey = lang => `outbox:${lang}`;
+// Standalone, the outbox only grows; past this, its oldest whole days are folded into bases.
+export const MAX_OUTBOX = 20000;
+const FLAG_EVENTS = new Set(['retire', 'restore']);
+
+export const uuid = () => {
+    if (globalThis.crypto?.randomUUID) return crypto.randomUUID();
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    const h = [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+};
 
 let queue = Promise.resolve();
 const serially = fn => {
@@ -11,63 +30,199 @@ const serially = fn => {
     return run;
 };
 
-/** `change(data)` returns the new data, or null to leave storage untouched. */
-const write = (lang, change) => serially(async () => {
-    const { [lang]: stored } = await browser.storage.local.get([lang]);
-    const data = change(stored);
-    if (data) await browser.storage.local.set({ [lang]: data });
-    return data ?? stored;
-});
-
 /**
- * Popup edits. `words`: {key: null (delete) | word}; a word that exists keeps its counts and
- * gets the other fields merged in, unless `onlyNew`. `settings` are merged in.
+ * `change({data, outbox})` mutates them and returns true to save, false to leave storage
+ * untouched. `data` is null when nothing is stored, unless `defaults`.
  */
-export const updateVocab = (lang, { words = {}, settings = {}, onlyNew = false } = {}) => write(lang, stored => {
-    const data = withDefaults(lang, stored);
-    const merged = new Map(Object.entries(data.words ?? {}));
-    Object.entries(words).forEach(([key, word]) => {
-        const existing = merged.get(key);
-        if (word === null) merged.delete(key);
-        else if (!existing) merged.set(key, word);
-        else if (!onlyNew) {
-            const { viewCount, kanjiViewCounts, ...fields } = word;
-            merged.set(key, { ...existing, ...fields });
-        }
-    });
-    return { ...data, words: Object.fromEntries(merged), settings: { ...data.settings, ...settings } };
+const write = (lang, change, { defaults = false } = {}) => serially(async () => {
+    const key = outboxKey(lang);
+    const { [lang]: stored, [key]: outbox = [] } = await browser.storage.local.get([lang, key]);
+    const state = { data: stored || defaults ? withDefaults(lang, stored) : null, outbox };
+    if (await change(state)) {
+        compact(state);
+        await browser.storage.local.set({ [lang]: state.data, [key]: state.outbox });
+    }
+    return state;
 });
 
-const applyShown = (word, kanji) => {
-    word.viewCount = (word.viewCount ?? 0) + 1;
-    if (word.ruby && word.viewCount > MIN_KANJI_VIEW_COUNT && word.useKanji === undefined) {
-        word.useKanji = true;
-    }
-    kanji.filter(k => typeof k === 'string' && (word.native ?? '').includes(k)).forEach(k => {
-        word.kanjiViewCounts = word.kanjiViewCounts ?? {};
-        word.kanjiViewCounts[k] = (word.kanjiViewCounts[k] ?? 0) + 1;
+/** Reads without the writer, for callers that only look. */
+export const readLang = async lang => {
+    const key = outboxKey(lang);
+    const { [lang]: stored, [key]: outbox = [] } = await browser.storage.local.get([lang, key]);
+    return { data: stored ? withDefaults(lang, stored) : null, outbox };
+};
+
+export const refold = (data, outbox, ids) => {
+    ids.forEach(id => {
+        const item = Object.hasOwn(data.items, id) && data.items[id];
+        if (!item) return;
+        const events = outbox.filter(e => e.item === id && e.event);
+        Object.assign(item, fold(events, item.base));
     });
 };
 
+const compact = ({ data, outbox }) => {
+    if (!data || outbox.length <= MAX_OUTBOX) return;
+    const sorted = [...outbox].sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+    const cutDay = localDay(sorted[sorted.length - MAX_OUTBOX].ts);
+    const old = sorted.filter(e => localDay(e.ts) < cutDay);
+    const oldIds = new Set(old.map(e => e.id));
+    new Set(old.map(e => e.item)).forEach(id => {
+        const item = data.items[id];
+        if (item) item.base = fold(old.filter(e => e.item === id && e.event), item.base);
+    });
+    const kept = outbox.filter(e => !oldIds.has(e.id));
+    outbox.splice(0, outbox.length, ...kept);
+};
+
+const itemWithKey = (items, key) => {
+    const lower = String(key).toLowerCase();
+    const ids = Object.keys(items);
+    return ids.find(id => items[id].keys.includes(key))
+        ?? ids.find(id => items[id].keys.some(k => k.toLowerCase() === lower));
+};
+
+const edit = (outbox, entry, source = 'lens-edit') => {
+    outbox.push({ id: uuid(), ts: isoLocal(), source, ...entry });
+};
+
+/** The id `native` read as `reading` has, or would get: the bare front unless taken by another reading. */
+export const idFor = (items, native, reading, tag) => {
+    const same = id => (items[id].reading ?? '') === (reading ?? '');
+    if (!Object.hasOwn(items, native) || same(native)) return native;
+    return `${native}#${reading || tag}`;
+};
+
+const removeKey = (data, outbox, id, key) => {
+    const item = data.items[id];
+    item.keys = item.keys.filter(k => k !== key);
+    if (item.synced) edit(outbox, { item: id, keys: item.keys });
+    if (!item.keys.length) edit(outbox, { item: id, event: 'retire' });
+};
+
+const addKey = (data, outbox, key, word) => {
+    const reading = word.ruby || undefined;
+    const id = idFor(data.items, word.native, reading, key);
+    let item = Object.hasOwn(data.items, id) && data.items[id];
+    if (!item) {
+        item = put(data.items, id, newItem({ keys: [key], reading }))[id];
+        if (Number.isFinite(word.viewCount)) item.viewCount = word.viewCount;
+        if (word.kanjiViewCounts) item.kanjiViewCounts = word.kanjiViewCounts;
+    } else if (!item.keys.includes(key)) {
+        item.keys.push(key);
+        if (item.synced) edit(outbox, { item: id, keys: item.keys });
+    }
+    if (item.retired) edit(outbox, { item: id, event: 'restore' });
+    if (typeof word.useKanji === 'boolean') item.useKanji = word.useKanji;
+    return id;
+};
+
+const withView = ({ data }) => data && { ...data, words: wordsView(data) };
+
+/**
+ * Popup edits, in English keys. `words`: {key: null (remove) | {native, ruby, useKanji}}. A
+ * removed key's item is retired once it has no keys left, keeping its history; adding it back
+ * restores it. Existing keys are patched unless `onlyNew`. `settings` are merged in.
+ */
+export const updateVocab = (lang, { words = {}, settings = {}, onlyNew = false } = {}) => write(lang, ({ data, outbox }) => {
+    const touched = new Set();
+    Object.entries(words).forEach(([key, word]) => {
+        const id = itemWithKey(data.items, key);
+        const current = id && data.items[id];
+        if (word === null) {
+            if (current) {
+                removeKey(data, outbox, id, key);
+                touched.add(id);
+            }
+            return;
+        }
+        if (!word || typeof word.native !== 'string' || !word.native) return;
+        if (current && !current.retired) {
+            if (onlyNew) return;
+            if (word.native !== front(id)) {
+                removeKey(data, outbox, id, key);
+                touched.add(id);
+                touched.add(addKey(data, outbox, key, word));
+                return;
+            }
+            const reading = word.ruby || undefined;
+            if (reading !== current.reading) {
+                if (reading) current.reading = reading;
+                else delete current.reading;
+                if (current.synced) edit(outbox, { item: id, reading: reading ?? '' });
+            }
+            if (typeof word.useKanji === 'boolean') current.useKanji = word.useKanji;
+            return;
+        }
+        touched.add(addKey(data, outbox, key, word));
+    });
+    refold(data, outbox, touched);
+    data.settings = { ...data.settings, ...settings };
+    return true;
+}, { defaults: true }).then(withView);
+
 /** `shown`: [{key, kanji}] where `kanji` are the ones the page had not counted yet. */
-export const recordShown = (lang, shown = []) => write(lang, data => {
-    if (!data?.words) return null;
-    const byLower = new Map(Object.keys(data.words).map(k => [k.toLowerCase(), k]));
+export const recordShown = (lang, shown = []) => write(lang, ({ data }) => {
+    if (!data) return false;
     let changed = false;
     shown.forEach(({ key, kanji = [] }) => {
-        const stored = Object.hasOwn(data.words, key) ? key : byLower.get(String(key).toLowerCase());
-        if (!stored) return;
-        applyShown(data.words[stored], kanji);
+        const id = itemWithKey(data.items, key);
+        if (!id) return;
+        const item = data.items[id];
+        item.viewCount = (item.viewCount ?? 0) + 1;
+        kanji.filter(k => typeof k === 'string' && front(id).includes(k)).forEach(k => {
+            item.kanjiViewCounts = item.kanjiViewCounts ?? {};
+            item.kanjiViewCounts[k] = (item.kanjiViewCounts[k] ?? 0) + 1;
+        });
         changed = true;
     });
-    return changed ? data : null;
+    return changed;
 });
+
+/**
+ * Learning events from pages: [{item, event, ts, note?}]. A repeat of an event already queued
+ * for the item that day changes nothing (the day has one verdict), so it isn't queued.
+ */
+export const recordEvents = (lang, events = [], source = 'lens') => write(lang, ({ data, outbox }) => {
+    if (!data) return false;
+    const touched = new Set();
+    events.forEach(({ item: id, event, ts, note }) => {
+        const item = Object.hasOwn(data.items, id) && data.items[id];
+        if (!item || typeof event !== 'string' || typeof ts !== 'string' || Number.isNaN(Date.parse(ts))) return;
+        const day = localDay(ts);
+        if (!FLAG_EVENTS.has(event)
+            && outbox.some(e => e.item === id && e.event === event && localDay(e.ts) === day)) return;
+        if (note) item.note = note;
+        outbox.push({
+            id: uuid(), ts, item: id, event, source,
+            ...(item.reading ? { reading: item.reading } : {}),
+            ...(note ? { note } : {}),
+        });
+        touched.add(id);
+    });
+    refold(data, outbox, touched);
+    return touched.size > 0;
+}).then(({ outbox }) => ({ queued: outbox.length }));
+
+/** For sync.js: runs `change({data, outbox})` inside the writer. */
+export const changeLang = (lang, change) => write(lang, change);
+
+let onRecorded = () => {};
+/** Lets sync start early once enough events queue up. */
+export const onEventsRecorded = cb => {
+    onRecorded = cb;
+};
 
 /** Returns undefined for messages that are not about vocabulary. */
 export const handleVocabMessage = message => {
     switch (message?.type) {
         case 'RECORD_SHOWN':
             return recordShown(message.lang, message.shown).then(() => ({}));
+        case 'RECORD_EVENTS':
+            return recordEvents(message.lang, message.events).then(({ queued }) => {
+                onRecorded(message.lang, queued);
+                return {};
+            });
         case 'UPDATE_VOCAB':
             return updateVocab(message.lang, message.update).then(data => ({ data }));
         default:
