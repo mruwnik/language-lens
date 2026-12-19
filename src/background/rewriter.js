@@ -122,7 +122,7 @@ const runTask = async task => {
     task.controller = new AbortController();
 
     const rewrites = {};
-    let retrying = false;
+    let requeued = [];
     try {
         request.called = true;
         const parsed = await rewriteWithRetries(batch, request.context, task.controller.signal);
@@ -137,22 +137,24 @@ const runTask = async task => {
         });
     } catch (err) {
         if (isTimeout(err) && !task.retry) {
-            retrying = true;
+            requeued = batch;
             const half = Math.ceil(batch.length / 2);
             const halves = batch.length > 1 ? [batch.slice(0, half), batch.slice(half)] : [batch];
             enqueue(halves.map(part => ({ batch: part, request, visible, retry: true })));
-        } else if (!isAbort(err)) {
+        } else if (isAbort(err)) {
+            // Someone may have asked for these again while the abort landed.
+            requeued = batch.filter(s => isWanted(s.cacheKey));
+            if (requeued.length) enqueue([{ ...task, batch: requeued }]);
+        } else {
             console.error('Rewrite batch failed, using local replacement:', err);
             request.failure = err.message;
         }
     } finally {
-        if (!retrying) {
-            batch.forEach(s => {
-                settlePending(s.cacheKey, null);
-                rewrites[s.id] ??= null;
-            });
-            request.send(rewrites);
-        }
+        batch.filter(s => !requeued.includes(s)).forEach(s => {
+            settlePending(s.cacheKey, null);
+            rewrites[s.id] ??= null;
+        });
+        request.send(rewrites);
     }
 };
 

@@ -216,6 +216,21 @@ test('an in-flight call nobody wants any more is aborted, and its sentences stil
     expect((await run({ sentences: [again] })).rewrites.again).toEqual(rewriteOf(s).segments);
 });
 
+test('a sentence asked for again while its aborted call winds down is asked anew', async () => {
+    const s = sentence('s1');
+    // Like fetch, the abort lands a little after it is asked for.
+    callLlm.mockImplementationOnce((_, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () =>
+        setTimeout(() => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), 5))));
+    callLlm.mockResolvedValue(JSON.stringify({ sentences: [rewriteOf(s)] }));
+    const owner = start({ sentences: [s] });
+    await tick();
+    await tick();
+    owner.cancel();
+    const again = await run({ sentences: [{ ...s, id: 'again' }] });
+    expect(again.rewrites.again).toEqual(rewriteOf(s).segments);
+    await owner.done;
+});
+
 test('the latest request and on-screen sentences get free slots first', async () => {
     const calls = holdCalls();
     const busy = Array.from({ length: 6 }, (_, i) => start({ sentences: [sentence(`b${i}`)] }));
