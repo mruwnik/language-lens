@@ -170,13 +170,12 @@ export const updateVocab = (lang, { words = {}, settings = {}, onlyNew = false, 
     return true;
 }, { defaults: true }).then(withView);
 
-/** `shown`: [{key, kanji}] where `kanji` are the ones the page had not counted yet. */
+/** `shown`: [{item, kanji}] where `kanji` are the ones the page had not counted yet. */
 export const recordShown = (lang, shown = []) => write(lang, ({ data }) => {
     if (!data) return false;
     let changed = false;
-    shown.forEach(({ key, kanji = [] }) => {
-        const id = itemWithKey(data.items, key);
-        if (!id) return;
+    shown.forEach(({ item: id, kanji = [] }) => {
+        if (typeof id !== 'string' || !Object.hasOwn(data.items, id)) return;
         const item = data.items[id];
         item.viewCount = (item.viewCount ?? 0) + 1;
         kanji.filter(k => typeof k === 'string' && front(id).includes(k)).forEach(k => {

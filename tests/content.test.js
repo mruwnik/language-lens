@@ -11,8 +11,12 @@ const words = {
     you: { native: 'あなた' },
 };
 
-const ctx = (overrides = {}) => ({
-    words,
+// Item ids are the keys here, one item per key.
+const ctx = ({ words: byKey = words, ...overrides } = {}) => {
+    const items = Object.fromEntries(Object.entries(byKey).map(([key, w]) => [key, { item: key, ...w }]));
+    return { words: items, items, ...callbacks(), ...overrides };
+};
+const callbacks = () => ({
     settings: {},
     onWord: jest.fn(),
     onAsk: jest.fn(),
@@ -20,7 +24,6 @@ const ctx = (overrides = {}) => ({
     onWrongHere: jest.fn(),
     onReading: jest.fn(),
     onSpeak: jest.fn(),
-    ...overrides,
 });
 
 const collectTextNodes = root => textHolders(root).flatMap(takeText);
@@ -132,8 +135,8 @@ describe('LLM rewrites', () => {
     test('render t, w and g segments; w uses the inflected form', () => {
         const { jobs, sentences } = setup('<p>You ate. The cat sat.</p>');
         const rewrites = {
-            [sentences[0].id]: [{ w: 'you', native: 'あなた', reading: '' }, { g: 'は' }, { t: ' ate.' }],
-            [sentences[1].id]: [{ t: 'The ' }, { w: 'cat', native: '猫', reading: 'ねこ' }, { t: ' sat.' }],
+            [sentences[0].id]: [{ w: 'you', item: 'you', native: 'あなた', reading: '' }, { g: 'は' }, { t: ' ate.' }],
+            [sentences[1].id]: [{ t: 'The ' }, { w: 'cat', item: 'cat', native: '猫', reading: 'ねこ' }, { t: ' sat.' }],
         };
         renderNode(jobs[0].node, piecesFor(jobs[0], rewrites), ctx());
         expect(visibleText(document.querySelector('p'))).toBe('あなたは ate. The 猫 sat.');
@@ -153,7 +156,7 @@ describe('LLM rewrites', () => {
     test('page text and LLM output never become markup', () => {
         const { jobs, sentences } = setup('<p>&lt;img src=x onerror=alert(1)&gt; I eat.</p>');
         const evil = '<img src=x onerror=alert(2)>';
-        const rewrites = { [sentences[0].id]: [{ t: '<img src=x onerror=alert(1)> I ' }, { w: 'eat', native: evil, reading: evil }, { t: '.' }] };
+        const rewrites = { [sentences[0].id]: [{ t: '<img src=x onerror=alert(1)> I ' }, { w: 'eat', item: 'eat', native: evil, reading: evil }, { t: '.' }] };
         renderNode(jobs[0].node, piecesFor(jobs[0], rewrites), ctx({ words: { ...words, eat: { native: evil, ruby: evil } } }));
         expect(document.querySelectorAll('img')).toHaveLength(0);
         expect(document.querySelector('p').textContent).toContain('<img src=x onerror=alert(1)>');
@@ -218,8 +221,8 @@ describe('DOM bookkeeping', () => {
         document.body.innerHTML = '<p>I eat fish. You eat.</p>';
         const c = ctx();
         renderNode(document.querySelector('p').firstChild, [
-            { start: 0, end: 11, segments: [{ t: 'I ' }, { w: 'eat', native: '食べる' }, { t: ' fish.' }], candidates: [{ key: 'eat', surface: 'eat' }] },
-            { start: 12, end: 20, segments: [{ t: 'You ' }, { w: 'eat', native: '食べる' }, { t: '.' }], candidates: [{ key: 'eat', surface: 'eat' }] },
+            { start: 0, end: 11, segments: [{ t: 'I ' }, { w: 'eat', item: 'eat', native: '食べる' }, { t: ' fish.' }], candidates: [{ key: 'eat', surface: 'eat' }] },
+            { start: 12, end: 20, segments: [{ t: 'You ' }, { w: 'eat', item: 'eat', native: '食べる' }, { t: '.' }], candidates: [{ key: 'eat', surface: 'eat' }] },
         ], c);
         document.querySelector('.language-lens-wrong').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
         expect(visibleText(document.querySelector('p'))).toBe('I eat fish. You 食べる.');
@@ -234,7 +237,7 @@ describe('DOM bookkeeping', () => {
             document.body.innerHTML = '<p>Many people.</p>';
             const c = ctx({ words: { ...words, ...people } });
             renderNode(document.querySelector('p').firstChild, [
-                { start: 0, end: 12, segments: [{ t: 'Many ' }, { w: 'people', ...seg }, { t: '.' }], candidates: [{ key: 'people', surface: 'people' }] },
+                { start: 0, end: 12, segments: [{ t: 'Many ' }, { w: 'people', item: 'people', ...seg }, { t: '.' }], candidates: [{ key: 'people', surface: 'people' }] },
             ], c);
             const tip = document.querySelector('.language-lens-tooltip');
             return { c, tip, word: document.querySelector('.language-lens-word') };
@@ -253,7 +256,7 @@ describe('DOM bookkeeping', () => {
         test('an entry without a reading gets the segment\'s reading, and learns it from the dictionary form only', () => {
             document.body.innerHTML = '<p>Choose. Chose.</p>';
             const c = ctx({ words: { ...words, choose: { native: '選ぶ' } } });
-            const piece = (start, end, seg, t) => ({ start, end, segments: [{ w: 'choose', ...seg }, { t }], candidates: [{ key: 'choose', surface: 'x' }] });
+            const piece = (start, end, seg, t) => ({ start, end, segments: [{ w: 'choose', item: 'choose', ...seg }, { t }], candidates: [{ key: 'choose', surface: 'x' }] });
             renderNode(document.querySelector('p').firstChild, [
                 piece(0, 7, { native: '選ぶ', reading: 'えらぶ' }, '.'),
                 piece(8, 14, { native: '選んだ', reading: 'えらんだ' }, '.'),
@@ -270,7 +273,7 @@ describe('DOM bookkeeping', () => {
             document.body.innerHTML = '<p>Choose.</p>';
             const c = ctx({ words: { ...words, choose: { native: '選ぶ' } } });
             renderNode(document.querySelector('p').firstChild, [
-                { start: 0, end: 7, segments: [{ w: 'choose', native: '選ぶ', reading: '選ぶ' }], candidates: [] },
+                { start: 0, end: 7, segments: [{ w: 'choose', item: 'choose', native: '選ぶ', reading: '選ぶ' }], candidates: [] },
             ], c);
             expect(c.onReading).not.toHaveBeenCalled();
         });
@@ -279,7 +282,7 @@ describe('DOM bookkeeping', () => {
             document.body.innerHTML = '<p>Good.</p>';
             const c = ctx({ words: { ...words, good: { native: '良い', ruby: 'よい' } } });
             renderNode(document.querySelector('p').firstChild, [
-                { start: 0, end: 5, segments: [{ w: 'good', native: '良い', reading: 'よい' }, { t: '.' }], candidates: [] },
+                { start: 0, end: 5, segments: [{ w: 'good', item: 'good', native: '良い', reading: 'よい' }, { t: '.' }], candidates: [] },
             ], c);
             const word = document.querySelector('.language-lens-word');
             expect(rubyText(word)).toEqual(['良/よ', '良/よ']);

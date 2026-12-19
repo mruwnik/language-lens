@@ -12,17 +12,26 @@ import {
 const candidates = [{ key: 'one', start: 4 }, { key: 'cat', start: 8 }];
 
 describe('rewriteKey', () => {
-    test('depends only on the sentence, its own candidates and the grammar level', () => {
+    test('depends only on the sentence, its candidates and their words, the grammar level and language', () => {
+        const cat = (extra = {}) => ({ cat: [{ item: '猫', native: '猫', ...extra }] });
         const a = rewriteKey('I have one cat.', candidates, 0);
         expect(rewriteKey('I have one cat.', [...candidates].reverse(), 0)).toBe(a);
         expect(rewriteKey('I have one cat.', candidates.slice(1), 0)).not.toBe(a);
         expect(rewriteKey('I have one dog.', candidates, 0)).not.toBe(a);
         expect(rewriteKey('I have one cat.', candidates, 1)).not.toBe(a);
-        expect(rewriteKey('I have one cat.', candidates, 0, { cat: { native: '猫' } })).not.toBe(a);
-        expect(rewriteKey('I have one cat.', candidates, 0, { cat: { native: '猫', ruby: 'ねこ' } }))
-            .not.toBe(rewriteKey('I have one cat.', candidates, 0, { cat: { native: '猫', ruby: 'びょう' } }));
-        expect(rewriteKey('I have one cat.', candidates, 0, { cat: { native: '猫' } }, 'ja'))
-            .not.toBe(rewriteKey('I have one cat.', candidates, 0, { cat: { native: '猫' } }, 'zh'));
+        expect(rewriteKey('I have one cat.', candidates, 0, cat())).not.toBe(a);
+        expect(rewriteKey('I have one cat.', candidates, 0, cat({ ruby: 'ねこ' })))
+            .not.toBe(rewriteKey('I have one cat.', candidates, 0, cat({ ruby: 'びょう' })));
+        expect(rewriteKey('I have one cat.', candidates, 0, cat({ gloss: 'a pet' }))).not.toBe(rewriteKey('I have one cat.', candidates, 0, cat()));
+        expect(rewriteKey('I have one cat.', candidates, 0, cat(), 'ja')).not.toBe(rewriteKey('I have one cat.', candidates, 0, cat(), 'zh'));
+    });
+
+    test('a second word for a key, or one blocked in the sentence, changes it', () => {
+        const one = { cat: [{ item: '猫', native: '猫' }] };
+        const two = { cat: [...one.cat, { item: 'ネコ', native: 'ネコ' }] };
+        expect(rewriteKey('I have one cat.', candidates, 0, two)).not.toBe(rewriteKey('I have one cat.', candidates, 0, one));
+        const blocked = candidates.map(c => (c.key === 'cat' ? { ...c, items: ['猫'] } : c));
+        expect(rewriteKey('I have one cat.', blocked, 0, two)).toBe(rewriteKey('I have one cat.', candidates, 0, one));
     });
 });
 

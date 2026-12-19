@@ -16,12 +16,18 @@ const makeHash = str => {
 
 /**
  * Identity of the LLM's rewrite of one sentence. Display variants are not part of it (rendering
- * is local), but each entry's translation is, so editing a word doesn't serve stale rewrites, and so
- * is the language, since ja and zh share strings like 学校.
+ * is local), but the words offered for each candidate are, so editing a word doesn't serve stale
+ * rewrites; so is the language, since ja and zh share strings like 学校.
+ * `vocab`: key -> [{item, native, ruby?, gloss?}].
  */
 export const rewriteKey = (text, candidates, grammarLevel, vocab = {}, lang) => {
     const sig = candidates
-        .map(c => `${c.key.toLowerCase()}@${c.start}=${vocab[c.key]?.native ?? ''}/${vocab[c.key]?.ruby ?? ''}`)
+        .map(c => {
+            const options = (Object.hasOwn(vocab, c.key) ? vocab[c.key] : [])
+                .filter(o => !c.items || c.items.includes(o.item))
+                .map(o => [o.item, o.native, o.ruby ?? '', o.gloss ?? ''].join('/'));
+            return `${c.key.toLowerCase()}@${c.start}=${options.join('|')}`;
+        })
         .sort()
         .join(',');
     return JSON.stringify([text, sig, grammarLevel, lang]);

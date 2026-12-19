@@ -9,8 +9,9 @@ jest.mock('../src/lib/llmProviders.js', () => ({
 const { loadLlmSettings } = require('../src/lib/settings.js');
 const { callLlm } = require('../src/lib/llmProviders.js');
 const { handleRewrite, handleRequestNewWords } = require('../src/background/rewriter.js');
+const { rewriteSystemPrompt } = require('../src/lib/rewrite.js');
 
-const vocab = { eat: { native: '食べる', ruby: 'たべる' }, cat: { native: '猫', ruby: 'ねこ' } };
+const vocab = { eat: [{ item: '食べる', native: '食べる', ruby: 'たべる' }], cat: [{ item: '猫', native: '猫', ruby: 'ねこ' }] };
 let n = 0;
 // Unique text per test so the module-level cache doesn't leak between tests.
 const sentence = (id, word = 'eat') => {
@@ -19,7 +20,7 @@ const sentence = (id, word = 'eat') => {
 };
 const rewriteOf = s => ({
     id: s.id,
-    segments: [{ t: 'I ' }, { w: s.candidates[0].key, native: '食べる', reading: 'たべる' }, { t: s.text.slice(s.candidates[0].end) }],
+    segments: [{ t: 'I ' }, { w: s.candidates[0].key, item: '食べる', native: '食べる', reading: 'たべる' }, { t: s.text.slice(s.candidates[0].end) }],
 });
 
 /** Starts a request like a tab's port does; `cancel(ids)` is the tab's CANCEL, `cancel()` a disconnect. */
@@ -314,7 +315,9 @@ test('batches stay small', async () => {
 });
 
 test('concurrent requests cannot together overshoot the token limit', async () => {
-    loadLlmSettings.mockResolvedValue({ llmProvider: 'openai', llmModel: 'gpt-x', apiKey: 'k', dailyUnpricedTokenLimit: 800 });
+    // Room for one call's system prompt and sentence, not two.
+    const dailyUnpricedTokenLimit = Math.ceil(rewriteSystemPrompt(0).length / 4) + 200;
+    loadLlmSettings.mockResolvedValue({ llmProvider: 'openai', llmModel: 'gpt-x', apiKey: 'k', dailyUnpricedTokenLimit });
     callLlm.mockImplementation(async () => {
         await new Promise(resolve => setTimeout(resolve, 5));
         return '{"sentences": []}';

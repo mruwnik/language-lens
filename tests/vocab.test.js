@@ -52,14 +52,32 @@ test('loadVocab reads old storage as items, shown by English key', async () => {
     expect(v.settings).toEqual({ showKanji: true });
 });
 
+test('a key shared by several items offers them all to rewrites, the one needed most first', async () => {
+    storage.ja = {
+        version: 2,
+        settings: {},
+        items: {
+            時間: { keys: ['time'], reading: 'じかん', gloss: 'time', stability: 5, last_review: '2026-12-18T12:00:00Z', due: '2099-01-01T00:00:00Z' },
+            回: { keys: ['time'], reading: 'かい', gloss: 'an occurrence' },
+        },
+    };
+    const v = await vocab.loadVocab();
+    expect(v.words.time.item).toBe('回');
+    expect(Object.keys(v.items)).toEqual(['時間', '回']);
+    expect(v.options.time).toEqual([
+        { item: '回', native: '回', ruby: 'かい', gloss: 'an occurrence' },
+        { item: '時間', native: '時間', ruby: 'じかん' },
+    ]);
+});
+
 test('unscheduled words are all eligible', async () => {
     expect(vocab.eligibleKeys(await vocab.loadVocab())).toEqual(['I', 'cat', 'eat']);
 });
 
 test('a word seen is counted and recognized once per page; the first write migrates storage', async () => {
     await vocab.loadVocab();
-    vocab.recordEvents('ja', [{ key: 'I', event: 'shown' }, { key: 'cat', event: 'shown' }, { key: 'I', event: 'shown' }]);
-    vocab.recordEvents('ja', [{ key: 'eat', event: 'spoken' }]);
+    vocab.recordEvents('ja', [{ item: '私', event: 'shown' }, { item: '猫', event: 'shown' }, { item: '私', event: 'shown' }]);
+    vocab.recordEvents('ja', [{ item: '食べる', event: 'spoken' }]);
     await vocab.flushEvents();
 
     expect(storage.ja.version).toBe(2);
@@ -75,8 +93,8 @@ test('a word seen is counted and recognized once per page; the first write migra
 
 test('asking first means no weak pass; asking after one makes the day a lookup', async () => {
     await vocab.loadVocab();
-    vocab.recordEvents('ja', [{ key: 'cat', event: 'asked' }, { key: 'cat', event: 'shown' }]);
-    vocab.recordEvents('ja', [{ key: 'I', event: 'shown' }, { key: 'I', event: 'asked' }, { key: 'I', event: 'asked' }]);
+    vocab.recordEvents('ja', [{ item: '猫', event: 'asked' }, { item: '猫', event: 'shown' }]);
+    vocab.recordEvents('ja', [{ item: '私', event: 'shown' }, { item: '私', event: 'asked' }, { item: '私', event: 'asked' }]);
     await vocab.flushEvents();
     expect(outbox().map(e => [e.item, e.event])).toEqual([['猫', 'asked'], ['私', 'recognized'], ['私', 'asked']]);
     expect(storage.ja.items['私']).toMatchObject({ stability: 0.212, lapses: 0 });
@@ -115,14 +133,14 @@ test('the kanji toggle is stored only while it differs from what stability gives
 test('a key also on a retired item edits the active one', async () => {
     await vocabStore.updateVocab('ja', { retire: { 猫: true } });
     await vocabStore.updateVocab('ja', { words: { cat: { native: 'ネコ' } } });
-    await vocabStore.recordShown('ja', [{ key: 'cat', kanji: [] }]);
+    await vocabStore.recordShown('ja', [{ item: 'ネコ', kanji: [] }]);
     expect(storage.ja.items['ネコ']).toMatchObject({ keys: ['cat'], viewCount: 1 });
     expect(storage.ja.items['猫'].viewCount).toBe(35);
 });
 
 test('knew it is sent at once', async () => {
     await vocab.loadVocab();
-    vocab.recordEvents('ja', [{ key: 'cat', event: 'good' }]);
+    vocab.recordEvents('ja', [{ item: '猫', event: 'good' }]);
     await tick(); await tick(); await tick(); await tick(); await tick();
     expect(storage.ja.items['猫']).toMatchObject({ confirmed: true, stability: 2.3065 });
 });
@@ -136,8 +154,8 @@ describe('readings learned from rewrites', () => {
         await vocabStore.updateVocab('ja', {});
         storage.ja.items['選ぶ'].synced = true;
         await vocab.loadVocab();
-        vocab.learnReading('ja', 'choose', 'えらぶ');
-        vocab.learnReading('ja', 'choose', 'えらぶ');
+        vocab.learnReading('ja', '選ぶ', 'えらぶ');
+        vocab.learnReading('ja', '選ぶ', 'えらぶ');
         await vocab.flushEvents();
         await tick(); await tick(); await tick(); await tick();
         expect(storage.ja.items['選ぶ'].reading).toBe('えらぶ');
@@ -159,9 +177,9 @@ describe('readings learned from rewrites', () => {
 describe('review card', () => {
     test('answers are recorded with source lens-review and sent at once', async () => {
         await vocab.loadVocab();
-        vocab.recordReview('ja', 'cat', 'good');
-        vocab.recordReview('ja', 'eat', 'again');
-        vocab.recordReview('ja', 'I', 'hover');
+        vocab.recordReview('ja', '猫', 'good');
+        vocab.recordReview('ja', '食べる', 'again');
+        vocab.recordReview('ja', '私', 'hover');
         await tick(); await tick(); await tick(); await tick(); await tick();
         expect(outbox().map(e => [e.item, e.event, e.source])).toEqual([['猫', 'good', 'lens-review'], ['食べる', 'again', 'lens-review']]);
         expect(storage.ja.items['猫']).toMatchObject({ confirmed: true });
@@ -193,10 +211,10 @@ describe('wrong here', () => {
         storage.llmProvider = 'anthropic';
         storage.llmModel = 'claude-haiku-5-5';
         const v = await vocab.loadVocab();
-        await vocab.markWrongHere('ja', 'eat', sentence, true);
-        expect(vocab.isBlocked(sentence, 'eat')).toBe(true);
-        expect(vocab.isBlocked(sentence, 'cat')).toBe(false);
-        expect(vocab.isBlocked('Cats eat.', 'eat')).toBe(false);
+        await vocab.markWrongHere('ja', '食べる', sentence, true);
+        expect(vocab.isBlocked(sentence, '食べる')).toBe(true);
+        expect(vocab.isBlocked(sentence, '猫')).toBe(false);
+        expect(vocab.isBlocked('Cats eat.', '食べる')).toBe(false);
         expect(outbox()).toEqual([]);
         expect(storage.ja.words.eat).toBeDefined(); // vocabulary untouched
         expect(storage.badRewrites).toEqual([{
@@ -206,14 +224,14 @@ describe('wrong here', () => {
         jest.resetModules();
         vocab = require('../src/lib/vocab.js');
         await vocab.loadVocab();
-        expect(vocab.isBlocked(sentence, 'eat')).toBe(true);
+        expect(vocab.isBlocked(sentence, '食べる')).toBe(true);
         expect(v.words.eat).toBeDefined();
     });
 
     test('a local replacement is logged as such; the log keeps the newest entries', async () => {
         storage.badRewrites = Array.from({ length: vocabStore.MAX_BAD_REWRITES }, (_, i) => ({ sentence: `s${i}` }));
         await vocab.loadVocab();
-        await vocab.markWrongHere('ja', 'cat', 'A cat.', false);
+        await vocab.markWrongHere('ja', '猫', 'A cat.', false);
         expect(storage.badRewrites).toHaveLength(vocabStore.MAX_BAD_REWRITES);
         expect(storage.badRewrites[0].sentence).toBe('s1');
         expect(storage.badRewrites.at(-1)).toMatchObject({ sentence: 'A cat.', item: '猫', model: 'local' });
@@ -222,11 +240,11 @@ describe('wrong here', () => {
 
 test('concurrent writers from tabs and the popup never lose each other\'s updates', async () => {
     await vocab.loadVocab();
-    vocab.recordEvents('ja', [{ key: 'cat', event: 'shown' }]);
+    vocab.recordEvents('ja', [{ item: '猫', event: 'shown' }]);
     await Promise.all([
         vocab.flushEvents(),
         vocabStore.updateVocab('ja', { words: { dog: { native: '犬' } } }),
-        vocabStore.recordShown('ja', [{ key: 'eat', kanji: [] }]),
+        vocabStore.recordShown('ja', [{ item: '食べる', kanji: [] }]),
         vocabStore.updateVocab('ja', { words: { cat: { native: '猫', ruby: 'ねこ', useKanji: true } } }),
     ]);
     expect(storage.ja.items['犬']).toMatchObject({ keys: ['dog'] });
@@ -287,9 +305,9 @@ describe('popup updates', () => {
 
 test('queued events are sent when the page is hidden or left', async () => {
     await vocab.loadVocab();
-    vocab.recordEvents('ja', [{ key: 'cat', event: 'shown' }]);
+    vocab.recordEvents('ja', [{ item: '猫', event: 'shown' }]);
     window.dispatchEvent(new window.Event('pagehide'));
-    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: 'RECORD_SHOWN', lang: 'ja', shown: [{ key: 'cat', kanji: ['猫'] }] });
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: 'RECORD_SHOWN', lang: 'ja', shown: [{ item: '猫', kanji: ['猫'] }] });
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith({
         type: 'RECORD_EVENTS', lang: 'ja', events: [expect.objectContaining({ item: '猫', event: 'recognized' })],
     });
@@ -298,7 +316,7 @@ test('queued events are sent when the page is hidden or left', async () => {
 
 test('speaking alone writes nothing', async () => {
     await vocab.loadVocab();
-    vocab.recordEvents('ja', [{ key: 'I', event: 'spoken' }]);
+    vocab.recordEvents('ja', [{ item: '私', event: 'spoken' }]);
     await vocab.flushEvents();
     expect(browser.storage.local.set).not.toHaveBeenCalled();
 });

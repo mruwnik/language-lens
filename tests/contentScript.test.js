@@ -14,11 +14,12 @@ let observed;
 let far;
 let ratio;
 
-const rewriteAll = ({ text, candidates }, vocab) => {
+const rewriteAll = ({ text, candidates }, vocab, pick = options => options[0]) => {
     const segments = [];
     let pos = 0;
     candidates.forEach(c => {
-        segments.push({ t: text.slice(pos, c.start) }, { w: c.key, native: vocab[c.key].native, reading: '' });
+        const option = pick(vocab[c.key].filter(o => c.items.includes(o.item)));
+        segments.push({ t: text.slice(pos, c.start) }, { w: c.key, item: option.item, native: option.native, reading: '' });
         pos = c.end;
     });
     return [...segments, { t: text.slice(pos) }];
@@ -116,7 +117,7 @@ test('replaces words end to end and re-renders on vocabulary changes', async () 
 
     const p = document.querySelector('p');
     expect(visible(p)).toBe('I 食べる. Cats 食べる too.');
-    expect(requests()[0].payload).toMatchObject({ lang: 'ja', grammarLevel: 0, vocab: { eat: { native: '食べる', ruby: 'たべる' } } });
+    expect(requests()[0].payload).toMatchObject({ lang: 'ja', grammarLevel: 0, vocab: { eat: [{ item: '食べる', native: '食べる', ruby: 'たべる' }] } });
 
     await changeVocab({ cat: { native: '猫' } });
     expect(visible(p)).toBe('I 食べる. 猫 食べる too.');
@@ -138,6 +139,44 @@ test('wrong here shows the sentence in English, records it, and that word is nev
     const last = requests().at(-1).payload.sentences.find(x => x.text === 'I eat fish.');
     expect(last.candidates.map(c => c.key)).toEqual(['fish']);
     expect(visible(p)).toBe('I eat 魚.');
+});
+
+test('a key with several items offers them all; the one the rewrite picked is shown, seen and blocked', async () => {
+    ratio = 1;
+    document.hasFocus = () => true;
+    storage.ja = {
+        version: 2,
+        settings: {},
+        items: { 時間: { keys: ['time'], reading: 'じかん' }, 回: { keys: ['time'], reading: 'かい', gloss: 'an occurrence' } },
+    };
+    reply = (port, { sentences, vocab }) => setTimeout(() => {
+        port.deliver({ type: 'PARTIAL_RESULT', rewrites: Object.fromEntries(sentences.map(s => [s.id, rewriteAll(s, vocab, o => o.at(-1))])) });
+        port.deliver({ type: 'TRANSLATION_COMPLETE' });
+    }, 100);
+    document.body.innerHTML = '<p>I went three times.</p>';
+    await start();
+    const p = document.querySelector('p');
+    const { payload } = requests()[0];
+    expect(payload.vocab.time).toEqual([
+        { item: '時間', native: '時間', ruby: 'じかん' },
+        { item: '回', native: '回', ruby: 'かい', gloss: 'an occurrence' },
+    ]);
+    expect(payload.sentences[0].candidates[0].items).toEqual(['時間', '回']);
+    expect(visible(p)).toBe('I went three 回.');
+
+    await advance(3000);
+    const sent = type => browser.runtime.sendMessage.mock.calls.map(([m]) => m).filter(m => m.type === type);
+    expect(sent('RECORD_EVENTS').flatMap(m => m.events).map(e => [e.item, e.event])).toEqual([['回', 'recognized']]);
+    expect(sent('RECORD_SHOWN').flatMap(m => m.shown)).toEqual([{ item: '回', kanji: ['回'] }]);
+
+    p.querySelector('.language-lens-wrong').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    expect(sent('MARK_BAD_REWRITE')[0]).toMatchObject({ item: '回', native: '回' });
+    const old = storage.ja;
+    storage.ja = { ...old, items: { ...old.items, 猫: { keys: ['cat'] } } };
+    await storageListener({ ja: { oldValue: old, newValue: storage.ja } }, 'local');
+    await settle();
+    expect(requests().at(-1).payload.sentences[0].candidates[0].items).toEqual(['時間']);
+    expect(visible(p)).toBe('I went three 時間.');
 });
 
 test('after ten minutes of reading, a review card asks about words this page showed', async () => {

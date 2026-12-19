@@ -108,7 +108,7 @@ export const wordContext = el => contexts.get(el);
 // Reading the tooltip takes this long; a brush past with the mouse isn't asking.
 export const ASK_HOVER_MS = 400;
 
-// The word under the mouse: {key, el, since, answered, ctx}.
+// The word under the mouse: {item, el, since, answered, ctx}.
 let hovering = null;
 
 /** Ends the current hover: held long enough and not answered in the tooltip, it was asking. */
@@ -116,7 +116,7 @@ export const endHover = () => {
     const h = hovering;
     hovering = null;
     // A word re-rendered away mid-hover never got its mouseleave; the hover is unknowable.
-    if (h && h.el.isConnected && !h.answered && Date.now() - h.since >= ASK_HOVER_MS) h.ctx.onAsk(h.key);
+    if (h && h.el.isConnected && !h.answered && Date.now() - h.since >= ASK_HOVER_MS) h.ctx.onAsk(h.item);
 };
 
 const answerButton = (className, label, title, onClick) => {
@@ -134,7 +134,7 @@ const answerButton = (className, label, title, onClick) => {
 };
 
 /** Explains what the page shows: `shown` {native, ruby?}, and the entry when they differ. */
-const tooltip = (original, entry, shown, key, sentence, ctx) => {
+const tooltip = (original, entry, shown, id, sentence, ctx) => {
     const tip = el('span', 'language-lens-tooltip');
     tip.appendChild(el('span', 'language-lens-tooltip-original', original));
     const item = el('span', 'language-lens-translation-item');
@@ -146,7 +146,7 @@ const tooltip = (original, entry, shown, key, sentence, ctx) => {
     speak.addEventListener('click', e => {
         e.preventDefault();
         e.stopPropagation();
-        ctx.onSpeak(key, shown.native);
+        ctx.onSpeak(id, shown.native);
     });
     item.appendChild(speak);
     tip.appendChild(item);
@@ -154,39 +154,39 @@ const tooltip = (original, entry, shown, key, sentence, ctx) => {
         tip.appendChild(el('span', 'language-lens-entry', `← ${entry.native}${entry.ruby ? ` (${entry.ruby})` : ''}`));
     }
     const answers = el('span', 'language-lens-answers');
-    answers.appendChild(answerButton('language-lens-knew', '✓ knew it', 'I knew this word', () => ctx.onKnew(key)));
+    answers.appendChild(answerButton('language-lens-knew', '✓ knew it', 'I knew this word', () => ctx.onKnew(id)));
     answers.appendChild(answerButton('language-lens-wrong', '✗ wrong here', 'The word doesn\'t fit this sentence: show it in English', () => {
         sentence.revert();
-        ctx.onWrongHere(key, sentence.text, sentence.fromLlm);
+        ctx.onWrongHere(id, sentence.text, sentence.fromLlm);
     }));
     tip.appendChild(answers);
     return tip;
 };
 
 /**
- * `form` is the LLM's inflected {native, reading}; display rules still come from the entry.
- * `sentence`: {text, fromLlm, revert()}, the English sentence the word sits in.
+ * `id` is the item shown; `form` is the LLM's inflected {native, reading}, and display rules
+ * still come from the item. `sentence`: {text, fromLlm, revert()}, the English it sits in.
  */
-const wordElement = (key, original, form, sentence, ctx) => {
-    const entry = ctx.words[key];
+const wordElement = (id, original, form, sentence, ctx) => {
+    const entry = ctx.items[id];
     // The segment's own reading, also when the entry has none (whether it shows is the entry's
     // furigana rule). Only a dictionary form's reading is the entry's, so only it is learned.
     const reading = form.reading && form.reading !== form.native ? form.reading : undefined;
-    if (reading && !entry.ruby && form.native === entry.native && ![...reading].some(isKanji)) ctx.onReading(key, reading);
+    if (reading && !entry.ruby && form.native === entry.native && ![...reading].some(isKanji)) ctx.onReading(id, reading);
     const shown = { ...entry, native: form.native, ruby: reading };
     const span = el('span', 'language-lens-word');
-    span.dataset.key = key;
+    span.dataset.item = id;
     span.appendChild(displayElement(getDisplayParts(shown, ctx.settings)));
-    span.appendChild(tooltip(original, entry, { native: form.native, ruby: reading }, key, sentence, ctx));
+    span.appendChild(tooltip(original, entry, { native: form.native, ruby: reading }, id, sentence, ctx));
     span.addEventListener('mouseenter', () => {
         endHover();
-        hovering = { key, el: span, since: Date.now(), answered: false, ctx };
+        hovering = { item: id, el: span, since: Date.now(), answered: false, ctx };
     });
     span.addEventListener('mouseleave', () => {
-        if (hovering?.key === key) endHover();
+        if (hovering?.el === span) endHover();
     });
     contexts.set(span, { sentence: sentence.text, surface: original });
-    ctx.onWord(span, key);
+    ctx.onWord(span, id);
     return span;
 };
 
@@ -204,34 +204,38 @@ const sentenceElement = (piece, english, ctx) => {
             wrapper.appendChild(document.createTextNode(seg.t));
         } else if (seg.g !== undefined) {
             wrapper.appendChild(el('span', 'language-lens-grammar', seg.g));
-        } else if (ctx.words[seg.w]) {
+        } else if (ctx.items[seg.item]) {
             const idx = unused.findIndex(c => c.key === seg.w);
             const original = idx >= 0 ? unused.splice(idx, 1)[0].surface : seg.w;
-            wrapper.appendChild(wordElement(seg.w, original, seg, sentence, ctx));
+            wrapper.appendChild(wordElement(seg.item, original, seg, sentence, ctx));
         }
     });
     return wrapper;
 };
 
+// The item a local replacement shows: the candidate's first allowed one, else the key's best.
+const fallbackItem = ({ key, item }, ctx) => item ?? ctx.words[key]?.item;
+
 // A locally replaced word: "wrong here" puts back the word; the sentence is what gets marked.
 const fallbackElement = (piece, text, ctx) => {
-    const { key, surface } = piece.word;
-    const entry = ctx.words[key];
+    const { surface } = piece.word;
+    const id = fallbackItem(piece.word, ctx);
+    const entry = ctx.items[id];
     const around = splitSentences(text).find(s => s.start <= piece.start && piece.end <= s.end);
     const sentence = {
         text: around?.text ?? surface,
         fromLlm: false,
         revert: () => span.replaceWith(document.createTextNode(surface)),
     };
-    const span = wordElement(key, surface, { native: entry.native, reading: entry.ruby }, sentence, ctx);
+    const span = wordElement(id, surface, { native: entry.native, reading: entry.ruby }, sentence, ctx);
     return span;
 };
 
 /**
  * Replaces a text node with a container holding the original text and replacement pieces
- * ({start, end, segments, candidates} or {start, end, word: {key, surface}}).
- * ctx: {words, settings, onWord(el, key), onAsk(key), onKnew(key), onWrongHere(key, sentence, fromLlm),
- *   onReading(key, reading), onSpeak(key, text)}
+ * ({start, end, segments, candidates} or {start, end, word: {key, item?, surface}}).
+ * ctx: {words (key -> best item), items (id -> item), settings, onWord(el, item), onAsk(item),
+ *   onKnew(item), onWrongHere(item, sentence, fromLlm), onReading(item, reading), onSpeak(item, text)}
  */
 export const renderNode = (node, pieces, ctx) => {
     const text = node.nodeValue;
@@ -242,7 +246,7 @@ export const renderNode = (node, pieces, ctx) => {
         container.appendChild(document.createTextNode(text.slice(pos, piece.start)));
         if (piece.segments) {
             container.appendChild(sentenceElement(piece, text.slice(piece.start, piece.end), ctx));
-        } else if (ctx.words[piece.word.key]) {
+        } else if (ctx.items[fallbackItem(piece.word, ctx)]) {
             container.appendChild(fallbackElement(piece, text, ctx));
         } else {
             container.appendChild(document.createTextNode(text.slice(piece.start, piece.end)));

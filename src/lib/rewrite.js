@@ -1,7 +1,14 @@
 // LLM rewrite of sentences into validated segments:
-//   {t}                  English text
-//   {w, native, reading} a vocabulary word, inflected to fit
-//   {g}                  a target-language grammar element (only at grammar levels that allow it)
+//   {t}                        English text
+//   {w, item, native, reading} a vocabulary word (the item picked for the key), inflected to fit
+//   {g}                        a target-language grammar element (only at grammar levels that allow it)
+//
+// `vocab` maps each English key to its items, most wanted first: [{item, native, ruby?, gloss?}].
+// A candidate may carry `items`, the ids still allowed in its sentence.
+import { isKanji } from './textProcessing.js';
+
+// Part of every cache key: bump it when the prompt or validator changes what a rewrite means.
+export const PROMPT_VERSION = 4;
 
 const MIN_OVERLAP = 0.7;
 const MAX_FIELD_LENGTH = 60;
@@ -12,7 +19,7 @@ const MAX_FIELD_LENGTH = 60;
 const GRAMMAR_LEVELS = {
     0: {
         allowsGrammar: false,
-        rules: `Do not use "g" segments. Keep the English word order. You may adjust the English slightly around a replaced word so it reads naturally, for example dropping an article or auxiliary verb that the inflected target word already expresses, but otherwise copy the sentence as written.`,
+        rules: `Do not use "g" segments. Keep the English word order. You may drop an English word that the Japanese form already expresses (an article, auxiliary or negation), but otherwise copy the sentence as written.`,
     },
 };
 // ---------------------------------------------------------------------------------------------
@@ -21,40 +28,110 @@ export const effectiveGrammarLevel = level => (Object.hasOwn(GRAMMAR_LEVELS, lev
 
 const allowsGrammar = level => GRAMMAR_LEVELS[effectiveGrammarLevel(level)].allowsGrammar;
 
+const label = ({ native, ruby }) => `${native}${ruby && ruby !== native ? ` (${ruby})` : ''}`;
+const describeOption = option => `${label(option)}${option.gloss ? ` (${option.gloss})` : ''}`;
+
+const markCandidates = ({ text, candidates }) => {
+    let out = '';
+    let pos = 0;
+    candidates.forEach((c, i) => {
+        out += text.slice(pos, c.start) + `{${i}:${c.surface}|${c.key}}`;
+        pos = c.end;
+    });
+    return out + text.slice(pos);
+};
+
+const allowedFor = (candidate, vocab) => {
+    const options = Object.hasOwn(vocab, candidate.key) && Array.isArray(vocab[candidate.key]) ? vocab[candidate.key] : [];
+    return candidate.items ? options.filter(o => candidate.items.includes(o.item)) : options;
+};
+
+const vocabLines = (sentences, vocab) => {
+    const offered = new Map();
+    sentences.forEach(s => s.candidates.forEach(c => {
+        if (!offered.has(c.key)) offered.set(c.key, new Set());
+        allowedFor(c, vocab).forEach(o => offered.get(c.key).add(o));
+    }));
+    return [...offered].map(([key, options]) => `${key} = ${[...options].map(describeOption).join(' | ')}`);
+};
+
+// Worked examples, shown to the model and checked against the validator by the tests.
+const at = (text, surface, key, from = 0) => {
+    const start = text.indexOf(surface, from);
+    return { key, start, end: start + surface.length, surface };
+};
+const eat = [{ item: '食べる', native: '食べる', ruby: 'たべる' }];
+const time = [{ item: '時間', native: '時間', ruby: 'じかん' }, { item: '回', native: '回', ruby: 'かい', gloss: 'an occurrence, counted' }];
+export const EXAMPLES = [
+    {
+        vocab: { eat, school: [{ item: '学校', native: '学校', ruby: 'がっこう' }] },
+        text: 'I ate lunch at school.',
+        candidates: text => [at(text, 'ate', 'eat'), at(text, 'school', 'school')],
+        segments: [{ t: 'I ' }, { w: 'eat', item: '食べる (たべる)', native: '食べた', reading: 'たべた' }, { t: ' lunch at ' }, { w: 'school', item: '学校 (がっこう)', native: '学校', reading: 'がっこう' }, { t: '.' }],
+    },
+    {
+        vocab: { time },
+        text: 'We spent a lot of time there and went back three times.',
+        candidates: text => [at(text, 'time', 'time'), at(text, 'times', 'time')],
+        segments: [{ t: 'We spent a lot of ' }, { w: 'time', item: '時間 (じかん)', native: '時間', reading: 'じかん' }, { t: ' there and went back ' }, { w: 'time', item: '回 (かい)', native: '三回', reading: 'さんかい' }, { t: '.' }],
+        note: '(Two senses of one key: duration, then a counted occurrence.)',
+    },
+    {
+        vocab: { one: [{ item: '一', native: '一', ruby: 'いち' }] },
+        text: 'No one came.',
+        candidates: text => [at(text, 'one', 'one')],
+        segments: [{ t: 'No one came.' }],
+        note: '("No one" means nobody, not the number.)',
+    },
+    {
+        vocab: { eat },
+        text: "She doesn't eat meat.",
+        candidates: text => [at(text, 'eat', 'eat')],
+        segments: [{ t: 'She ' }, { w: 'eat', item: '食べる (たべる)', native: '食べない', reading: 'たべない' }, { t: ' meat.' }],
+        note: '(The negation moved into 食べない, so "doesn\'t" is dropped. "She doesn\'t 食べない" would say it twice.)',
+    },
+    {
+        vocab: { important: [{ item: '重要', native: '重要', ruby: 'じゅうよう' }] },
+        text: 'Speed is more important than size.',
+        candidates: text => [at(text, 'important', 'important')],
+        segments: [{ t: 'Speed is more ' }, { w: 'important', item: '重要 (じゅうよう)', native: '重要', reading: 'じゅうよう' }, { t: ' than size.' }],
+        note: '(The English keeps the comparison, so the word stays plain: not "より重要 than size".)',
+    },
+].map(({ candidates, ...example }) => ({ ...example, candidates: candidates(example.text) }));
+
+const exampleText = EXAMPLES.map((ex, i) => {
+    const id = `s${i + 1}`;
+    return [
+        `Vocabulary: ${vocabLines([ex], ex.vocab).join(', ')}`,
+        `${id}: ${markCandidates(ex)}`,
+        JSON.stringify({ id, segments: ex.segments }),
+        ...(ex.note ? [ex.note] : []),
+    ].join('\n');
+}).join('\n\n');
+
 export const rewriteSystemPrompt = level => `You help a language-learning browser extension that mixes a learner's vocabulary into English web pages.
 
-In each sentence, a simple matcher has marked candidate words as {index:text|entry}, where entry is the vocabulary word it matched. Rewrite each sentence as a list of segments:
+In each sentence, a simple matcher has marked candidates as {index:text|key}, where key is the English key it matched. The vocabulary gives each key's Japanese word, or several words separated by "|" when the key has several senses, each with its reading and sometimes a note on its meaning. For each candidate, pick the word that fits, or keep the English.
+
+Rewrite each sentence as a list of segments:
 - {"t": "..."}: English text from the sentence.
-- {"w": "entry", "native": "...", "reading": "..."}: a vocabulary word. "w" must be the entry of one of that sentence's candidates. Inflect "native" to fit the sentence (for example past or progressive form) as a complete plain form (食べている, not 食べて), with no particle attached (学校, not 学校に), and give its reading in "reading" (kana for Japanese; an empty string if the language has no separate reading).
+- {"w": "key", "item": "word (reading)", "native": "...", "reading": "..."}: a vocabulary word. "w" must be the key of one of that sentence's candidates. "item" is the word you picked, copied with its reading exactly as listed, e.g. "回 (かい)". "native" is that word inflected to fit the sentence (past, progressive, negative, or the te-form where the clause needs it), with no particle attached (学校, not 学校に); "reading" is its reading (kana for Japanese; an empty string if the language has no separate reading).
 - {"g": "..."}: a target-language grammar element such as a particle.
 
-Replace every candidate whose meaning here is the entry's meaning, even if a native speaker might choose a near-synonym. Leave it as English only when:
-- the part of speech differs from the entry: a noun entry never replaces a verb or modal (book = 本 does not replace "book a flight");
-- it is a grammatical or idiomatic use whose meaning isn't the entry's ("go ahead", "come up with", "make do", "it's about time");
-- the sense differs: "hot sauce" means spicy, not 暑い (hot weather); "see a doctor" means consult, not 見る.
-Never write a different word in "native" than the entry. Keep spacing and punctuation.
+Replace a candidate when its meaning here is the word's meaning. Keep it in English when:
+- the part of speech differs from the word: a noun never replaces a verb or modal (book = 本 does not replace "book a flight");
+- it is a grammatical or idiomatic use whose meaning isn't the word's ("go ahead", "come up with", "make do", "it's about time");
+- the sense differs: "hot sauce" means spicy, not 暑い (hot weather); "see a doctor" means consult, not 見る;
+- idiomatic Japanese would use a different word here: wear = 着る does not replace "wear shoes" (履く); play = 遊ぶ does not replace "play the piano" (弾く).
+"native" must be a form of the word you picked, never a different word. Prefer the word's plain form with the English modifier kept ("more 重要") over building a construction the word doesn't have; a one-word English comparative such as "better" stays English.
+
+Grammar in the Japanese form: if "native" carries some grammar (negation, comparison with より, tense, potential, passive), drop the English words for it. Never express it twice: not "don't 知らない", not "a より良い term than". If you keep the English words, use the plain form.
+Copy numbers, punctuation and spacing exactly as written.
 
 ${GRAMMAR_LEVELS[effectiveGrammarLevel(level)].rules}
 
 Examples (Japanese):
-Vocabulary: eat = 食べる (たべる), school = 学校 (がっこう)
-s1: I {0:ate|eat} lunch at {1:school|school}.
-{"id": "s1", "segments": [{"t": "I "}, {"w": "eat", "native": "食べた", "reading": "たべた"}, {"t": " lunch at "}, {"w": "school", "native": "学校", "reading": "がっこう"}, {"t": "."}]}
-
-Vocabulary: one = 一 (いち)
-s2: No {0:one|one} came.
-{"id": "s2", "segments": [{"t": "No one came."}]}
-("No one" means nobody, not the number.)
-
-Vocabulary: can = 缶 (かん)
-s3: You {0:can|can} recycle the {1:can|can}.
-{"id": "s3", "segments": [{"t": "You can recycle the "}, {"w": "can", "native": "缶", "reading": "かん"}, {"t": "."}]}
-(The first "can" is the verb; the entry is the container.)
-
-Negation and auxiliaries: either keep the English auxiliary and use the plain dictionary form, or move its meaning into the Japanese form and drop the English. Never do both.
-s4: She {0:doesn't eat|eat} meat.
-{"id": "s4", "segments": [{"t": "She "}, {"w": "eat", "native": "食べない", "reading": "たべない"}, {"t": " meat."}]}
-(Not "She doesn't 食べない": that says the negation twice.)
+${exampleText}
 
 Answer with JSON only, covering every sentence id: {"sentences": [{"id": "s1", "segments": [...]}]}`;
 
@@ -76,7 +153,7 @@ export const REWRITE_SCHEMA = {
                     id: { type: 'string' },
                     segments: {
                         type: 'array',
-                        items: { anyOf: [closed(['t']), closed(['w', 'native', 'reading']), closed(['g'])] },
+                        items: { anyOf: [closed(['t']), closed(['w', 'item', 'native', 'reading']), closed(['g'])] },
                     },
                 },
                 required: ['id', 'segments'],
@@ -88,27 +165,10 @@ export const REWRITE_SCHEMA = {
     additionalProperties: false,
 };
 
-const markCandidates = ({ text, candidates }) => {
-    let out = '';
-    let pos = 0;
-    candidates.forEach((c, i) => {
-        out += text.slice(pos, c.start) + `{${i}:${c.surface}|${c.key}}`;
-        pos = c.end;
-    });
-    return out + text.slice(pos);
-};
-
-/** `sentences`: [{id, text, candidates: [{key, start, end, surface}]}], candidates in text order. */
+/** `sentences`: [{id, text, candidates: [{key, start, end, surface, items?}]}]. */
 export const buildRewritePrompt = (sentences, vocab, lang) => {
-    const keys = [...new Set(sentences.flatMap(s => s.candidates.map(c => c.key)))];
-    const vocabList = keys
-        .map(key => {
-            const { native = '', ruby } = vocab[key] ?? {};
-            return `${key} = ${native}${ruby && ruby !== native ? ` (${ruby})` : ''}`;
-        })
-        .join('\n');
     const lines = sentences.map(s => `${s.id}: ${markCandidates(s)}`).join('\n');
-    return `Target language: ${lang}\n\nVocabulary:\n${vocabList}\n\nSentences:\n${lines}`;
+    return `Target language: ${lang}\n\nVocabulary:\n${vocabLines(sentences, vocab).join('\n')}\n\nSentences:\n${lines}`;
 };
 
 const extractJson = text => {
@@ -122,29 +182,71 @@ const extractJson = text => {
     }
 };
 
-const tokens = text => text.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
+const tokens = text => text.toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N}']+/gu) ?? [];
 
 // Rewrites are cached and served on other pages, so English in "t" may only reuse the
-// sentence's own words (in any order; grammar levels reorder), plus these.
+// sentence's own words, plus these.
 const ADDABLE = new Set(['a', 'an', 'the']);
+const NEGATORS = new Set(['not', 'never', 'cannot']);
+const isNegator = t => NEGATORS.has(t) || t.endsWith("n't");
+const COMPARATIVES = new Set(['than', 'more', 'less']);
+const numbers = text => text.normalize('NFKC').match(/\d+(?:[.,]\d+)*/g) ?? [];
+// Apostrophes and hyphens belong to words ("doesn't", "well-known"), so they aren't compared.
+const punctuation = text => text.normalize('NFKC').match(/[.,!?;:()[\]"“”…—–]/g) ?? [];
 
 const isText = v => typeof v === 'string' && v.length <= MAX_FIELD_LENGTH;
 
 // "native" and "reading" are free LLM text that gets cached, so they must stay a form of the
-// entry: not much longer, and (for native) containing the first half of its letters. The
-// stem may sit anywhere: counters and folded modifiers come before it (ヶ月, あまり忙しくない).
-// Irregular stems fall back to local replacement.
+// word: not much longer, and recognisably the word. Counters and folded modifiers may come
+// before it (三回, ヶ月).
 const MAX_EXTRA_CHARS = 8;
 const letters = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const notMuchLonger = (form, base) => [...form].length <= [...base].length + MAX_EXTRA_CHARS;
-const containsStem = (form, base) => {
-    const b = [...letters(base)];
-    return letters(form).includes(b.slice(0, Math.max(1, Math.ceil(b.length / 2))).join(''));
+const halfOf = s => [...s].slice(0, Math.max(1, Math.ceil([...s].length / 2))).join('');
+const containsStem = (form, base) => letters(form).includes(halfOf(letters(base)));
+
+const isKana = ch => /^[\p{Script=Hiragana}\p{Script=Katakana}ー]$/u.test(ch);
+const hiragana = s => s.replace(/[ァ-ヶ]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x60));
+const NUMERAL = /^[0-9０-９〇一二三四五六七八九十百千万億]$/u;
+// Kanji that follow a number as counters. 日 and 本 are among them, so a counter only counts
+// right after a numeral (三日), never on its own (日本 is not a form of 本).
+const COUNTERS = new Set([...'回人本枚匹個冊台杯度番階件名歳才年月日時分秒週円点位頭羽軒着通号倍割']);
+
+// Kana spelling the start of the word's kana. くる and する change their stem (こない, しない).
+const hasJapaneseStem = (form, base) => {
+    const stem = letters(hiragana(base)).replace(/[くす]る$/, '');
+    return !stem || letters(hiragana(form)).includes(halfOf(stem));
 };
-const isInflectionOf = (seg, entry) =>
-    typeof entry?.native === 'string' && entry.native
-    && notMuchLonger(seg.native, entry.native) && containsStem(seg.native, entry.native)
-    && (!seg.reading || notMuchLonger(seg.reading, entry.ruby || entry.native));
+
+// Every kanji of the word, in order; anything else is kana, 々, a numeral or a counter.
+const isJapaneseForm = (native, base) => {
+    const want = [...base].filter(isKanji);
+    let found = 0;
+    let prev = '';
+    for (const ch of native) {
+        if (found < want.length && ch === want[found]) found++;
+        else if (!(isKana(ch) || ch === '々' || NUMERAL.test(ch) || (COUNTERS.has(ch) && NUMERAL.test(prev)))) return false;
+        prev = ch;
+    }
+    return found === want.length && (want.length > 0 || hasJapaneseStem(native, base));
+};
+
+// The reading must be kana and contain the start of the word's reading; numbers change a
+// counter's reading (三人 さんにん).
+const isJapaneseReading = (reading, native, ruby) =>
+    [...reading].every(isKana) && (!ruby || NUMERAL.test([...native][0]) || hasJapaneseStem(reading, ruby));
+
+const isInflectionOf = ({ native, reading }, entry, lang) => {
+    if (typeof entry?.native !== 'string' || !entry.native || !notMuchLonger(native, entry.native)) return false;
+    if (reading && !notMuchLonger(reading, entry.ruby || entry.native)) return false;
+    if (lang === 'ja') return isJapaneseForm(native, entry.native) && (!reading || isJapaneseReading(reading, native, entry.ruby));
+    return containsStem(native, entry.native);
+};
+
+// Grammar a form carries that the word itself doesn't (少ない is not a negation).
+const NEGATIVE = { ja: /な(い|かっ|く|けれ|きゃ)|ず|ぬ|ません/ };
+const COMPARATIVE = { ja: /より/ };
+const adds = (pattern, form, base) => Boolean(pattern?.test(form) && !pattern.test(base));
 
 // Grammar particles a model tends to glue onto a word ("私は") when it may not use "g"
 // segments. Only an exact entry+particle is unglued: inflections can end in the same
@@ -157,6 +259,24 @@ const PARTICLES = {
 const unglue = (form, base, lang) => {
     const particle = base && (PARTICLES[lang] ?? []).find(p => form === base + p);
     return particle ? base : form;
+};
+
+// "item" names the word picked, as listed: "市場 (いちば)". The reading only matters when two
+// of the words are written the same.
+const pickOption = (name, options) => {
+    if (name === undefined) return options.length === 1 ? options[0] : null;
+    if (typeof name !== 'string') return null;
+    const [, native, ruby] = name.match(/^\s*([^(]*?)\s*(?:\(([^)]*)\)[\s\S]*)?$/);
+    const hits = options.filter(o => o.native === native);
+    return hits.length > 1 ? hits.find(o => o.ruby === ruby?.trim()) ?? null : hits[0] ?? null;
+};
+
+const isSubsequence = (part, whole) => {
+    let i = 0;
+    return part.every(t => {
+        while (i < whole.length && whole[i] !== t) i++;
+        return i++ < whole.length;
+    });
 };
 
 class Rejected extends Error {}
@@ -172,55 +292,76 @@ const validateSegments = (segments, sentence, level, vocab, lang) => {
     // occurrence the English written so far leads up to, not just the first one.
     const unused = sentence.candidates.map(c => ({ ...c, at: tokens(sentence.text.slice(0, c.start)).length }));
     const out = [];
-    const used = [];
-    const written = [];
+    const emitted = []; // English tokens in output order: written text and replaced surfaces
+    let english = '';
+    const rendered = []; // t and native, in order, for the numbers
+    let negatedForms = 0;
+    let comparedForms = 0;
 
     for (const seg of segments) {
         const fields = seg && typeof seg === 'object' ? Object.keys(seg) : [];
         if (fields.length === 1 && typeof seg.t === 'string') {
             out.push({ t: seg.t });
-            written.push(...tokens(seg.t));
+            emitted.push(...tokens(seg.t).map(t => ({ t, written: true })));
+            english += seg.t;
+            rendered.push(seg.t);
         } else if (fields.length === 1 && isText(seg.g) && seg.g && allowsGrammar(level)) {
             out.push({ g: seg.g });
-        } else if (typeof seg?.w === 'string' && fields.every(f => ['w', 'native', 'reading'].includes(f))) {
+        } else if (typeof seg?.w === 'string' && fields.every(f => ['w', 'item', 'native', 'reading'].includes(f))) {
             const key = keyByLower.get(seg.w.toLowerCase());
-            const at = used.length + written.length;
+            const pos = emitted.length;
             const idx = unused.reduce((best, c, i) => (c.key === key
-                && (best < 0 || Math.abs(c.at - at) < Math.abs(unused[best].at - at)) ? i : best), -1);
+                && (best < 0 || Math.abs(c.at - pos) < Math.abs(unused[best].at - pos)) ? i : best), -1);
             if (idx < 0) reject(`"${seg.w}" is not an unused candidate`);
+            const entry = pickOption(seg.item, allowedFor(unused[idx], vocab));
+            if (!entry) reject(`"${seg.item}" is not one of the words for "${key}"`);
             if (!isText(seg.native) || !seg.native.trim()) reject(`bad native for "${key}"`);
-            const entry = Object.hasOwn(vocab, key) ? vocab[key] : null;
             let native = seg.native;
             let reading = isText(seg.reading) ? seg.reading : '';
             if (!allowsGrammar(level)) {
-                native = unglue(native, entry?.native, lang);
-                reading = unglue(reading, entry?.ruby, lang);
+                native = unglue(native, entry.native, lang);
+                reading = unglue(reading, entry.ruby, lang);
             }
-            if (!isInflectionOf({ native, reading }, entry)) {
-                reject(`"${seg.native}" (${seg.reading}) is not a form of "${key}"`);
+            if (!isInflectionOf({ native, reading }, entry, lang)) {
+                reject(`"${seg.native}" (${seg.reading}) is not a form of ${label(entry)}`);
             }
-            out.push({ w: key, native, reading });
-            used.push(...tokens(unused.splice(idx, 1)[0].surface));
+            if (adds(NEGATIVE[lang], native, entry.native)) negatedForms++;
+            if (adds(COMPARATIVE[lang], native, entry.native)) comparedForms++;
+            out.push({ w: key, item: entry.item, native, reading });
+            emitted.push(...tokens(unused.splice(idx, 1)[0].surface).map(t => ({ t, written: false })));
+            rendered.push(native);
         } else {
             reject(`unexpected segment ${JSON.stringify(seg)}`);
         }
     }
 
-    const available = new Map();
     const original = tokens(sentence.text);
+    const available = new Map();
     original.forEach(t => available.set(t, (available.get(t) ?? 0) + 1));
     let kept = 0;
-    for (const t of [...used, ...written]) {
+    emitted.forEach(({ t }) => {
         if (available.get(t) > 0) {
             available.set(t, available.get(t) - 1);
             kept++;
         } else if (!ADDABLE.has(t)) {
             reject(`"${t}" is not in the sentence`);
         }
-    }
+    });
     // Dropping a few words is fine; dropping most of the sentence is not a rewrite.
-    const overlap = (2 * kept) / (used.length + written.length + original.length);
+    const overlap = (2 * kept) / (emitted.length + original.length);
     if (overlap < MIN_OVERLAP) reject('too much of the sentence was dropped');
+
+    if (!allowsGrammar(level)) {
+        const content = list => list.filter(t => !ADDABLE.has(t));
+        if (!isSubsequence(content(emitted.map(e => e.t)), content(original))) reject('the English word order changed');
+    }
+    // A negation may move into the Japanese form, but not vanish or be said twice.
+    const written = emitted.filter(e => e.written).map(e => e.t);
+    const negators = list => list.filter(isNegator).length;
+    if (negators(written) + negatedForms !== negators(original)) reject('negation dropped or doubled');
+    if (comparedForms && written.some(t => COMPARATIVES.has(t))) reject('comparison said twice');
+    if (numbers(rendered.join(' ')).join() !== numbers(sentence.text).join()) reject('numbers changed');
+    if (punctuation(english).join('') !== punctuation(sentence.text).join('')) reject('punctuation changed');
     return out;
 };
 
@@ -241,7 +382,7 @@ export const parseRewrites = (text, sentences, level, vocab, lang) => {
         if (!sentence) return;
         try {
             if (counts.get(entry.id) > 1) reject('answered more than once');
-            result[sentence.id] = validateSegments(entry.segments, sentence, level, vocab, lang);
+            result[sentence.id] = validateSegments(entry.segments, sentence, level, vocab ?? {}, lang);
         } catch (err) {
             if (!(err instanceof Rejected)) throw err;
             // Info, not error: tells validation rejects apart from API failures.

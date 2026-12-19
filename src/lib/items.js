@@ -75,39 +75,65 @@ export const setKanjiOverride = (item, useKanji) => {
     else item.useKanji = useKanji;
 };
 
-/**
- * English key -> what pages display: {native, ruby, useKanji, item, ...schedule}. Retired
- * items are left out unless `withRetired` (the popup lists them, to restore).
- */
-export const wordsView = (data, { withRetired = false } = {}) => {
-    const words = {};
+const itemView = (id, item, withRetired) => ({
+    ...(withRetired ? { retired: Boolean(item.retired) } : {}),
+    native: front(id),
+    ...(item.reading ? { ruby: item.reading } : {}),
+    useKanji: showKanji(item),
+    item: id,
+    viewCount: item.viewCount ?? 0,
+    ...(item.kanjiViewCounts ? { kanjiViewCounts: item.kanjiViewCounts } : {}),
+    keys: item.keys ?? [],
+    ...(item.gloss ? { gloss: item.gloss } : {}),
+    confirmed: Boolean(item.confirmed),
+    capped: Boolean(item.capped),
+    reps: item.reps ?? 0,
+    ...(item.queued ? { queued: item.queued } : {}),
+    stability: item.stability ?? null,
+    difficulty: item.difficulty ?? null,
+    last_review: item.last_review ?? null,
+    due: item.due ?? null,
+});
+
+/** Item id -> what pages display for it. Retired items are left out unless `withRetired`. */
+export const itemsView = (data, { withRetired = false } = {}) => {
+    const items = {};
     Object.entries(data?.items ?? {}).forEach(([id, item]) => {
-        if (item.retired && !withRetired) return;
-        const word = {
-            ...(withRetired ? { retired: Boolean(item.retired) } : {}),
-            native: front(id),
-            ...(item.reading ? { ruby: item.reading } : {}),
-            useKanji: showKanji(item),
-            item: id,
-            viewCount: item.viewCount ?? 0,
-            ...(item.kanjiViewCounts ? { kanjiViewCounts: item.kanjiViewCounts } : {}),
-            keys: item.keys ?? [],
-            ...(item.gloss ? { gloss: item.gloss } : {}),
-            confirmed: Boolean(item.confirmed),
-            capped: Boolean(item.capped),
-            reps: item.reps ?? 0,
-            ...(item.queued ? { queued: item.queued } : {}),
-            stability: item.stability ?? null,
-            difficulty: item.difficulty ?? null,
-            last_review: item.last_review ?? null,
-            due: item.due ?? null,
-        };
-        // A key shared by two items goes to the one that is needed more.
-        (item.keys ?? []).forEach(key => {
-            if (!Object.hasOwn(words, key) || needier(word, words[key]) < 0) put(words, key, word);
-        });
+        if (!item.retired || withRetired) put(items, id, itemView(id, item, withRetired));
     });
+    return items;
+};
+
+/** English key -> the ids of its items (from `itemsView`), the one needed most first. */
+export const keyItems = items => {
+    const byKey = {};
+    Object.entries(items).forEach(([id, view]) => view.keys.forEach(key => {
+        if (!Object.hasOwn(byKey, key)) put(byKey, key, []);
+        byKey[key].push(id);
+    }));
+    Object.values(byKey).forEach(ids => ids.sort((a, b) => needier(items[a], items[b])));
+    return byKey;
+};
+
+/**
+ * English key -> the item it shows when only one can be: the one needed most. The popup lists
+ * retired ones too (`withRetired`), to restore.
+ */
+export const wordsView = (data, options = {}) => {
+    const items = itemsView(data, options);
+    const words = {};
+    Object.entries(keyItems(items)).forEach(([key, ids]) => put(words, key, items[ids[0]]));
     return words;
+};
+
+const MAX_GLOSS = 60;
+const senses = text => text.toLowerCase().split(/[,;]/).map(s => s.trim().replace(/^to /, '')).filter(Boolean);
+
+/** An item as the rewrite prompt offers it; the gloss only when it says more than the keys. */
+export const rewriteOption = view => {
+    const keys = new Set(view.keys.map(k => k.toLowerCase()));
+    const gloss = view.gloss && !senses(view.gloss).every(s => keys.has(s)) ? view.gloss.slice(0, MAX_GLOSS) : undefined;
+    return { item: view.item, native: view.native, ...(view.ruby ? { ruby: view.ruby } : {}), ...(gloss ? { gloss } : {}) };
 };
 
 // 0: due, 1: never reviewed, 2: not due yet; then least retrievable.

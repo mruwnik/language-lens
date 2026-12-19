@@ -1,4 +1,4 @@
-import { migrate, wordsView, eligibleKeys, front, RUBY_UNTIL_DAYS } from '../src/lib/items.js';
+import { migrate, wordsView, itemsView, keyItems, rewriteOption, eligibleKeys, front, RUBY_UNTIL_DAYS } from '../src/lib/items.js';
 import { withDefaults } from '../src/lib/languageData.js';
 
 const old = {
@@ -62,6 +62,29 @@ describe('wordsView', () => {
         expect(wordsView({ items: { 猫: item } }).cat.useKanji).toBe(true);
         expect(wordsView({ items: { 猫: { ...item, stability: 3 } } }).cat.useKanji).toBe(false);
         expect(wordsView({ items: { 猫: { ...item, useKanji: false } } }).cat.useKanji).toBe(false);
+    });
+});
+
+describe('several items for one key', () => {
+    const now = Date.now();
+    const items = {
+        時間: { keys: ['time'], reading: 'じかん', gloss: 'time', stability: 5, last_review: new Date(now - 864e5).toISOString(), due: new Date(now + 4 * 864e5).toISOString() },
+        回: { keys: ['time', 'times'], reading: 'かい', gloss: 'times, an occurrence' },
+        時: { keys: ['time'], reading: 'とき', retired: true },
+    };
+
+    test('a key lists every active item, the one needed most first; wordsView shows that one', () => {
+        const view = itemsView({ items });
+        expect(Object.keys(view)).toEqual(['時間', '回']);
+        expect(keyItems(view)).toEqual({ time: ['回', '時間'], times: ['回'] });
+        expect(wordsView({ items }).time.item).toBe('回');
+    });
+
+    test('the prompt gets a gloss only when it says more than the keys', () => {
+        const view = itemsView({ items });
+        expect(rewriteOption(view['時間'])).toEqual({ item: '時間', native: '時間', ruby: 'じかん' });
+        expect(rewriteOption(view['回'])).toEqual({ item: '回', native: '回', ruby: 'かい', gloss: 'times, an occurrence' });
+        expect(rewriteOption({ ...view['時間'], keys: ['stop'], gloss: 'to stop' }).gloss).toBeUndefined();
     });
 });
 

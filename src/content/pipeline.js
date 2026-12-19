@@ -93,6 +93,6 @@ export const piecesFor = (job, rewrites) => job.parts.flatMap(part => {
     return [{
         start: part.start + part.fallback.start,
         end: part.start + part.fallback.end,
-        word: { key: part.fallback.key, surface: part.fallback.surface },
+        word: { key: part.fallback.key, item: part.fallback.items?.[0], surface: part.fallback.surface },
     }];
 });

@@ -14,38 +14,39 @@ const DWELL_MS = 300;
 const COALESCE_MS = 50;
 const ADDED_DELAY_MS = 500;
 
-let vocab = { lang: 'ja', words: {}, settings: {} };
+let vocab = { lang: 'ja', words: {}, items: {}, options: {}, settings: {} };
 let matcher = () => [];
 let rank = () => undefined;
 
-// For the review card: words seen here, with the sentence they were first seen in.
+// For the review card: items seen here, with the sentence they were first seen in.
 const shownHere = new Map();
 const hoveredHere = new Set();
 
 const seen = createSeenTracker(el => {
-    const key = el.dataset.key;
-    recordEvents(vocab.lang, [{ key, event: 'shown' }]);
-    if (!shownHere.has(key) && wordContext(el)) shownHere.set(key, wordContext(el));
+    const { item } = el.dataset;
+    recordEvents(vocab.lang, [{ item, event: 'shown' }]);
+    if (!shownHere.has(item) && wordContext(el)) shownHere.set(item, wordContext(el));
 });
 
 const offerReview = async () => {
-    const picked = pickReviewWords({ shown: shownHere, words: vocab.words, hovered: hoveredHere });
+    const picked = pickReviewWords({ shown: shownHere, words: vocab.items, hovered: hoveredHere });
     if (picked.length < MIN_WORDS || !(await takeReviewSlot())) return;
     showReviewCard(picked, { settings: vocab.settings, onAnswer: (key, grade) => recordReview(vocab.lang, key, grade) });
 };
 
 const renderContext = () => ({
     words: vocab.words,
+    items: vocab.items,
     settings: vocab.settings,
     onWord: el => seen.watch(el),
-    onAsk: key => {
-        hoveredHere.add(key);
-        recordEvents(vocab.lang, [{ key, event: 'asked' }]);
+    onAsk: item => {
+        hoveredHere.add(item);
+        recordEvents(vocab.lang, [{ item, event: 'asked' }]);
     },
-    onKnew: key => recordEvents(vocab.lang, [{ key, event: 'good' }]),
-    onWrongHere: (key, sentence, fromLlm) => markWrongHere(vocab.lang, key, sentence, fromLlm),
-    onReading: (key, reading) => learnReading(vocab.lang, key, reading),
-    onSpeak: (key, text) => speakWord(text, vocab.lang),
+    onKnew: item => recordEvents(vocab.lang, [{ item, event: 'good' }]),
+    onWrongHere: (item, sentence, fromLlm) => markWrongHere(vocab.lang, item, sentence, fromLlm),
+    onReading: (item, reading) => learnReading(vocab.lang, item, reading),
+    onSpeak: (item, text) => speakWord(text, vocab.lang),
 });
 
 // Text is requested once it has been within a viewport of the visible area for a moment, so
@@ -193,7 +194,7 @@ const request = items => {
         type: 'REWRITE',
         payload: {
             sentences: sentences.map(s => ({ ...s, visible: visibleIds.has(s.id) })),
-            vocab: Object.fromEntries([...keys].map(k => [k, { native: vocab.words[k].native, ruby: vocab.words[k].ruby }])),
+            vocab: Object.fromEntries([...keys].map(k => [k, vocab.options[k]])),
             lang: vocab.lang,
             grammarLevel: vocab.settings.grammarLevel ?? 0,
         },
@@ -206,8 +207,11 @@ const reprocessAll = newVocab => {
     const ranks = new Map(eligible.map((key, i) => [key, i]));
     rank = key => ranks.get(key);
     const matchAll = buildMatcher(eligible);
-    // Words marked "wrong here" are never offered for that sentence again.
-    matcher = text => matchAll(text).filter(c => !isBlocked(text, c.key));
+    // Each candidate carries the items it may show; one marked "wrong here" is never offered
+    // for that sentence again.
+    matcher = text => matchAll(text)
+        .map(c => ({ ...c, items: vocab.options[c.key].map(o => o.item).filter(id => !isBlocked(text, id)) }))
+        .filter(c => c.items.length);
     // Disconnecting cancels everything those requests still wanted.
     [...ports].forEach(port => port.disconnect());
     ports.clear();
