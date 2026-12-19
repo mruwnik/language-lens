@@ -185,6 +185,7 @@ const tooltip = (original, entry, shown, id, sentence, ctx) => {
     tip.appendChild(item);
     if (shown.native !== entry.native) {
         tip.appendChild(el('span', 'language-lens-entry', `← ${entry.native}${entry.ruby ? ` (${entry.ruby})` : ''}`));
+        if (shown.note) tip.appendChild(el('span', 'language-lens-note', shown.note));
     }
     const answers = el('span', 'language-lens-answers');
     answers.appendChild(answerButton('language-lens-knew', '✓ knew it', 'I knew this word', () => ctx.onKnew(id)));
@@ -210,7 +211,7 @@ const wordElement = (id, original, form, sentence, ctx) => {
     const span = el('span', 'language-lens-word');
     span.dataset.item = id;
     span.appendChild(displayElement(getDisplayParts(shown, ctx.settings)));
-    span.appendChild(tooltip(original, entry, { native: form.native, ruby: reading }, id, sentence, ctx));
+    span.appendChild(tooltip(original, entry, { native: form.native, ruby: reading, note: form.note }, id, sentence, ctx));
     span.addEventListener('mouseenter', () => {
         endHover();
         hovering = { item: id, el: span, since: Date.now(), answered: false, ctx };

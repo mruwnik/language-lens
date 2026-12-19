@@ -75,7 +75,8 @@ export const TOOLTIP_STYLES = `
     font-size: 0.5em;
     color: #555;
 }
-.language-lens-entry {
+.language-lens-entry,
+.language-lens-note {
     display: block;
     font-size: 12px;
     color: #666;

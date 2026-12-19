@@ -1,6 +1,7 @@
 // LLM rewrite of sentences into validated segments:
 //   {t}                        English text
-//   {w, item, native, reading} a vocabulary word (the item picked for the key), inflected to fit
+//   {w, item, native, reading, note?} a vocabulary word (the item picked for the key), inflected
+//                              to fit; `note` explains grammar the form adds
 //   {g}                        a target-language grammar element (only at grammar levels that allow it)
 //
 // `vocab` maps each English key to its items, most wanted first: [{item, native, ruby?, gloss?}].
@@ -8,7 +9,7 @@
 import { isKanji } from './textProcessing.js';
 
 // Part of every cache key: bump it when the prompt or validator changes what a rewrite means.
-export const PROMPT_VERSION = 8;
+export const PROMPT_VERSION = 9;
 
 const MIN_OVERLAP = 0.7;
 const MAX_FIELD_LENGTH = 60;
@@ -67,7 +68,7 @@ export const EXAMPLES = [
         vocab: { eat, school: [{ item: '学校', native: '学校', ruby: 'がっこう' }] },
         text: 'I ate lunch at school.',
         candidates: text => [at(text, 'ate', 'eat'), at(text, 'school', 'school')],
-        segments: [{ t: 'I ' }, { w: 'eat', item: '食べる (たべる)', native: '食べた', reading: 'たべた' }, { t: ' lunch at ' }, { w: 'school', item: '学校 (がっこう)', native: '学校', reading: 'がっこう' }, { t: '.' }],
+        segments: [{ t: 'I ' }, { w: 'eat', item: '食べる (たべる)', native: '食べた', reading: 'たべた', note: 'past: ate' }, { t: ' lunch at ' }, { w: 'school', item: '学校 (がっこう)', native: '学校', reading: 'がっこう' }, { t: '.' }],
     },
     {
         vocab: { time },
@@ -87,7 +88,7 @@ export const EXAMPLES = [
         vocab: { eat },
         text: "She doesn't eat meat.",
         candidates: text => [at(text, 'eat', 'eat')],
-        segments: [{ t: 'She ' }, { w: 'eat', item: '食べる (たべる)', native: '食べない', reading: 'たべない' }, { t: ' meat.' }],
+        segments: [{ t: 'She ' }, { w: 'eat', item: '食べる (たべる)', native: '食べない', reading: 'たべない', note: "negative: doesn't eat" }, { t: ' meat.' }],
         note: '(The negation moved into 食べない, so "doesn\'t" is dropped. "She doesn\'t 食べない" would say it twice.)',
     },
     {
@@ -115,7 +116,7 @@ In each sentence, a simple matcher has marked candidates as {index:text|key}, wh
 
 Rewrite each sentence as a list of segments:
 - {"t": "..."}: English text from the sentence.
-- {"w": "key", "item": "word (reading)", "native": "...", "reading": "..."}: a vocabulary word. "w" must be the key of one of that sentence's candidates. "item" is the word you picked, copied with its reading exactly as listed, e.g. "回 (かい)". "native" is that word inflected to fit the sentence (past, progressive, negative, or the te-form where the clause needs it), with no particle or English ending attached (学校, not 学校に; 文字, not 文字s); "reading" is its reading (kana for Japanese; an empty string if the language has no separate reading).
+- {"w": "key", "item": "word (reading)", "native": "...", "reading": "...", "note": "..."}: a vocabulary word. "w" must be the key of one of that sentence's candidates. "item" is the word you picked, copied with its reading exactly as listed, e.g. "回 (かい)". "native" is that word inflected to fit the sentence (past, progressive, negative, or the te-form where the clause needs it), with no particle or English ending attached (学校, not 学校に; 文字, not 文字s); "reading" is its reading (kana for Japanese; an empty string if the language has no separate reading). Only when "native" differs from the listed word, add "note": one short English line naming the grammar it adds ("past: ate", "より = more than (comparative)", "〜ている: ongoing action"); otherwise leave "note" out.
 - {"g": "..."}: a target-language grammar element such as a particle.
 
 Replace a candidate when its meaning here is the word's meaning. Keep it in English when:
@@ -123,7 +124,7 @@ Replace a candidate when its meaning here is the word's meaning. Keep it in Engl
 - it is a grammatical or idiomatic use whose meaning isn't the word's ("go ahead", "come up with", "make do", "it's about time");
 - the sense differs: "hot sauce" means spicy, not 暑い (hot weather); "see a doctor" means consult, not 見る;
 - idiomatic Japanese would use a different word here: wear = 着る does not replace "wear shoes" (履く); play = 遊ぶ does not replace "play the piano" (弾く).
-"native" must be a form of the word you picked, never a different word. Prefer the word's plain form with the English modifier kept ("more 重要") over building a construction the word doesn't have.
+"native" must be a form of the word you picked, never a different word. Prefer the word's plain form with the English modifier kept ("more 重要", "higher" → "more 高い") over building a construction such as より高い; use one only where the English has no word to keep, and then explain it in "note".
 
 Grammar in the Japanese form: if "native" carries some grammar (negation, comparison with より, tense, potential, passive), drop the English words for it. Never express it twice: not "don't 知らない", not "a より良い term than". If you keep the English words, use the plain form.
 Copy numbers, punctuation and spacing exactly as written.
@@ -135,10 +136,10 @@ ${exampleText}
 
 Answer with JSON only, covering every sentence id: {"sentences": [{"id": "s1", "segments": [...]}]}`;
 
-const closed = (properties) => ({
+const closed = (required, optional = []) => ({
     type: 'object',
-    properties: Object.fromEntries(properties.map(p => [p, { type: 'string' }])),
-    required: properties,
+    properties: Object.fromEntries([...required, ...optional].map(p => [p, { type: 'string' }])),
+    required,
     additionalProperties: false,
 });
 
@@ -153,7 +154,7 @@ export const REWRITE_SCHEMA = {
                     id: { type: 'string' },
                     segments: {
                         type: 'array',
-                        items: { anyOf: [closed(['t']), closed(['w', 'item', 'native', 'reading']), closed(['g'])] },
+                        items: { anyOf: [closed(['t']), closed(['w', 'item', 'native', 'reading'], ['note']), closed(['g'])] },
                     },
                 },
                 required: ['id', 'segments'],
@@ -248,6 +249,15 @@ const NEGATIVE = { ja: /な(い|かっ|く|けれ|きゃ)|ず|ぬ|ません/ };
 // "Must" is built from negations (選ばなければならない) but isn't one.
 const OBLIGATION = { ja: /な(ければ|くては|くちゃ|きゃ)(ならない|いけない|だめ)?/g };
 const COMPARATIVE = { ja: /より/ };
+const COMPARATIVE_NOTE = 'より: comparative, more than';
+
+// Notes are cached and shown in tooltips: short plain text, and nothing that reads as a link.
+const MAX_NOTE = 80;
+const LINKISH = /:\/\/|www\.|\b[\w-]+\.(?:[a-z]{2,})\b/i;
+const cleanNote = note => {
+    const text = typeof note === 'string' ? note.trim() : '';
+    return text && text.length <= MAX_NOTE && !LINKISH.test(text) ? text : null;
+};
 const adds = (pattern, form, base) => Boolean(pattern?.test(form) && !pattern.test(base));
 
 // Grammar particles a model tends to glue onto a word ("私は") when it may not use "g"
@@ -313,7 +323,7 @@ const validateSegments = (segments, sentence, level, vocab, lang) => {
             rendered.push(seg.t);
         } else if (fields.length === 1 && isText(seg.g) && seg.g && allowsGrammar(level)) {
             out.push({ g: seg.g });
-        } else if (typeof seg?.w === 'string' && fields.every(f => ['w', 'item', 'native', 'reading'].includes(f))) {
+        } else if (typeof seg?.w === 'string' && fields.every(f => ['w', 'item', 'native', 'reading', 'note'].includes(f))) {
             const key = keyByLower.get(seg.w.toLowerCase());
             const pos = emitted.length;
             const idx = unused.reduce((best, c, i) => (c.key === key
@@ -332,8 +342,10 @@ const validateSegments = (segments, sentence, level, vocab, lang) => {
                 reject(`"${seg.native}" (${seg.reading}) is not a form of ${label(entry)}`);
             }
             if (adds(NEGATIVE[lang], OBLIGATION[lang] ? native.replace(OBLIGATION[lang], '') : native, entry.native)) negatedForms++;
-            if (adds(COMPARATIVE[lang], native, entry.native)) comparedForms++;
-            out.push({ w: key, item: entry.item, native, reading });
+            const compared = adds(COMPARATIVE[lang], native, entry.native);
+            if (compared) comparedForms++;
+            const note = native !== entry.native && (cleanNote(seg.note) ?? (compared ? COMPARATIVE_NOTE : null));
+            out.push({ w: key, item: entry.item, native, reading, ...(note ? { note } : {}) });
             emitted.push(...tokens(unused.splice(idx, 1)[0].surface).map(t => ({ t, written: false })));
             rendered.push(native);
         } else {

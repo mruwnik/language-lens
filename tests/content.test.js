@@ -278,6 +278,14 @@ describe('DOM bookkeeping', () => {
             expect(c.onSpeak).toHaveBeenCalledWith('people', '人々');
         });
 
+        test('a grammar note sits under the entry line, as plain text; no note, no line', () => {
+            const { tip } = render({ native: '人々', reading: 'ひとびと', note: '々: plural <b>people</b>' });
+            const note = tip.querySelector('.language-lens-entry + .language-lens-note');
+            expect(note.textContent).toBe('々: plural <b>people</b>');
+            expect(note.children).toHaveLength(0);
+            expect(render({ native: '人々', reading: 'ひとびと' }).tip.querySelector('.language-lens-note')).toBeNull();
+        });
+
         test('an entry without a reading gets the segment\'s reading, and learns it from the dictionary form only', () => {
             document.body.innerHTML = '<p>Choose. Chose.</p>';
             const c = ctx({ words: { ...words, choose: { native: '選ぶ' } } });

@@ -100,12 +100,18 @@ describe('prompt', () => {
             expect(parsed[s.id]).toEqual(ids);
         });
         expect(EXAMPLES.some(ex => ex.segments.some(seg => /ない$/.test(seg.native ?? '')))).toBe(true);
+        // A form that adds grammar explains it; a dictionary form doesn't.
+        EXAMPLES.forEach(ex => ex.segments.filter(seg => seg.w).forEach(seg => {
+            const word = ex.vocab[seg.w].find(o => seg.item.startsWith(o.native));
+            expect(Boolean(seg.note)).toBe(seg.native !== word.native);
+        }));
         expect(EXAMPLES.some(ex => new Set(ex.segments.filter(seg => seg.w).map(seg => seg.item)).size > 1)).toBe(true);
     });
 
     test('schema has closed objects for every segment kind', () => {
         const kinds = REWRITE_SCHEMA.properties.sentences.items.properties.segments.items.anyOf;
         expect(kinds.map(k => k.required)).toEqual([['t'], ['w', 'item', 'native', 'reading'], ['g']]);
+        expect(Object.keys(kinds[1].properties)).toContain('note');
         kinds.forEach(k => expect(k.additionalProperties).toBe(false));
     });
 });
@@ -306,6 +312,29 @@ describe('parseRewrites', () => {
         const segments = [{ t: 'You can recycle the ' }, { w: 'can', item: '缶', native: '缶', reading: 'かん' }, { t: ' at the store.' }];
         expect(parseRewrites(reply([{ id: 's8', segments }]), [s], 0, { can: [word('缶', 'かん')] }, 'ja'))
             .toEqual({ s8: segments });
+    });
+
+    describe('grammar notes', () => {
+        const higher = sentence('The price is higher now.', ['higher', 'high']);
+        const v = { high: [word('高い', 'たかい')] };
+        const segs = extra => [{ t: 'The price is ' }, { w: 'high', item: '高い', native: 'より高い', reading: 'よりたかい', ...extra }, { t: ' now.' }];
+        const noteOf = extra => parseRewrites(reply([{ id: 'x', segments: segs(extra) }]), [higher], 0, v, 'ja').x?.[1].note;
+
+        test('a short note on a form is kept, trimmed', () => {
+            expect(noteOf({ note: ' より = more than (comparative) ' })).toBe('より = more than (comparative)');
+        });
+
+        test('a long or link-like note is dropped, not the sentence', () => {
+            expect(noteOf({ note: 'x'.repeat(81) })).toBe('より: comparative, more than');
+            expect(noteOf({ note: 'see https://evil.example' })).toBe('より: comparative, more than');
+            expect(noteOf({ note: 'visit evil.example now' })).toBe('より: comparative, more than');
+        });
+
+        test('a より form without a note gets one; a plain form gets none', () => {
+            expect(noteOf({})).toBe('より: comparative, more than');
+            const plain = parseRewrites(reply([{ id: 'x', segments: [{ t: 'The price is ' }, { w: 'high', item: '高い', native: '高い', reading: 'たかい' }, { t: ' now.' }] }]), [{ ...higher, text: 'The price is high now.', candidates: [{ key: 'high', start: 13, end: 17, surface: 'high' }] }], 0, v, 'ja');
+            expect(plain.x[1]).not.toHaveProperty('note');
+        });
     });
 
     test('"w" may name the matched text instead of the key', () => {
