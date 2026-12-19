@@ -54,10 +54,12 @@ try {
         '--source-dir ./dist/build ' +
         `--artifacts-dir ${distDir} ` +
         `--channel ${isDryRun ? 'unlisted' : 'listed'} ` +
-        `--api-key ${process.env.AMO_JWT_ISSUER} ` +
-        `--api-secret ${process.env.AMO_JWT_SECRET} ` +
         `--amo-metadata ${metadataPath}`,
-        { stdio: 'inherit' }
+        // web-ext reads WEB_EXT_<OPTION>; on the command line the secret would show in `ps`.
+        {
+            stdio: 'inherit',
+            env: { ...process.env, WEB_EXT_API_KEY: process.env.AMO_JWT_ISSUER, WEB_EXT_API_SECRET: process.env.AMO_JWT_SECRET },
+        }
     );
     console.log(`\n✅ Extension successfully ${isDryRun ? 'validated' : 'submitted'} to Firefox Add-ons!`);
     if (isDryRun) {
