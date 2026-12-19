@@ -142,6 +142,17 @@ describe('parseRewrites', () => {
             .toEqual({ s7: segments });
     });
 
+    test('a word that matched twice is the occurrence where the English around it puts it', () => {
+        const s = {
+            id: 's8',
+            text: 'You can recycle the cans at the store.',
+            candidates: [{ key: 'can', start: 4, end: 7, surface: 'can' }, { key: 'can', start: 20, end: 24, surface: 'cans' }],
+        };
+        const segments = [{ t: 'You can recycle the ' }, { w: 'can', native: '缶', reading: 'かん' }, { t: ' at the store.' }];
+        expect(parseRewrites(reply([{ id: 's8', segments }]), [s], 0, { can: { native: '缶', ruby: 'かん' } }, 'ja'))
+            .toEqual({ s8: segments });
+    });
+
     test('a sentence named twice in one reply is rejected', () => {
         expect(parseRewrites(reply([{ id: 's1', segments: good }, { id: 's1', segments: good }]), [s1], 0, vocab)).toEqual({});
     });

@@ -160,7 +160,9 @@ const reject = reason => {
 const validateSegments = (segments, sentence, level, vocab, lang) => {
     if (!Array.isArray(segments)) reject('segments is not a list');
     const keyByLower = new Map(sentence.candidates.map(c => [c.key.toLowerCase(), c.key]));
-    const unused = [...sentence.candidates];
+    // Where each candidate sits, in tokens, so a key that matched twice is assigned to the
+    // occurrence the English written so far leads up to, not just the first one.
+    const unused = sentence.candidates.map(c => ({ ...c, at: tokens(sentence.text.slice(0, c.start)).length }));
     const out = [];
     const used = [];
     const written = [];
@@ -174,7 +176,9 @@ const validateSegments = (segments, sentence, level, vocab, lang) => {
             out.push({ g: seg.g });
         } else if (typeof seg?.w === 'string' && fields.every(f => ['w', 'native', 'reading'].includes(f))) {
             const key = keyByLower.get(seg.w.toLowerCase());
-            const idx = unused.findIndex(c => c.key === key);
+            const at = used.length + written.length;
+            const idx = unused.reduce((best, c, i) => (c.key === key
+                && (best < 0 || Math.abs(c.at - at) < Math.abs(unused[best].at - at)) ? i : best), -1);
             if (idx < 0) reject(`"${seg.w}" is not an unused candidate`);
             if (!isText(seg.native) || !seg.native.trim()) reject(`bad native for "${key}"`);
             const entry = Object.hasOwn(vocab, key) ? vocab[key] : null;
