@@ -189,6 +189,27 @@ test('a cancelled call waiting to retry stops waiting', async () => {
     expect(callLlm).toHaveBeenCalledTimes(1);
 });
 
+test('a call cancelled as its retryable failure arrives does not wait to retry', async () => {
+    let owner;
+    callLlm.mockImplementation(() => {
+        owner.cancel();
+        return Promise.reject(Object.assign(new Error('429'), { retryable: true, retryAfterMs: 5000 }));
+    });
+    jest.useFakeTimers();
+    owner = start({ sentences: [sentence('s1')] });
+    await jest.advanceTimersByTimeAsync(0);
+    expect(owner.messages.at(-1)).toEqual({ type: 'TRANSLATION_COMPLETE' });
+    expect(callLlm).toHaveBeenCalledTimes(1);
+});
+
+test('a request from a tab that already closed calls nothing', async () => {
+    const messages = [];
+    const closed = { send: msg => { messages.push(msg); return true; }, onCancel: fn => fn() };
+    await handleRewrite({ vocab, lang: 'ja', grammarLevel: 0, sentences: [sentence('s1')] }, closed);
+    expect(callLlm).not.toHaveBeenCalled();
+    expect(messages.at(-1)).toEqual({ type: 'TRANSLATION_COMPLETE' });
+});
+
 test('cancelled sentences are dropped before their batch starts', async () => {
     const calls = holdCalls();
     const busy = Array.from({ length: 6 }, (_, i) => start({ sentences: [sentence(`b${i}`)] }));

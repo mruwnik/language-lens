@@ -40,6 +40,7 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
         clearTimeout(timer);
         reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
     };
+    if (signal.aborted) return abort();
     const timer = setTimeout(() => {
         signal.removeEventListener('abort', abort);
         resolve();
@@ -208,10 +209,6 @@ export async function handleRewrite({ sentences, vocab, lang, grammarLevel }, ch
         taskDone: () => --request.tasks || finished(),
     };
     const keyed = sentences.map(s => ({ ...s, cacheKey: rewriteKey(s.text, s.candidates, level, vocab, lang) }));
-    channel.onCancel?.(ids => {
-        keyed.filter(s => !ids || ids.includes(s.id)).forEach(s => unwant(s.cacheKey, request));
-        abortUnwanted();
-    });
 
     const cached = {};
     const waiting = [];
@@ -221,6 +218,11 @@ export async function handleRewrite({ sentences, vocab, lang, grammarLevel }, ch
         if (hit) cached[s.id] = hit;
         else if (claimPending(s.cacheKey, request)) toFetch.push(s);
         else waiting.push(getPending(s.cacheKey).then(segments => send({ [s.id]: segments })));
+    });
+    // After the claims, so cancels replayed on registration have wanters to remove.
+    channel.onCancel?.(ids => {
+        keyed.filter(s => !ids || ids.includes(s.id)).forEach(s => unwant(s.cacheKey, request));
+        abortUnwanted();
     });
     send(cached);
 
