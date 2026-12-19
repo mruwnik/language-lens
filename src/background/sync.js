@@ -105,18 +105,21 @@ export const logout = () => browser.storage.local.remove(AUTH_KEY);
  * conflict with an item created meanwhile is caught; words the user chose that come back
  * over the daily budget are sent again as explicit edits (see vocabStore's handleRejection).
  */
-const creations = (data, outbox) => Object.entries(data.items)
-    .filter(([id, item]) => !item.synced && (item.keys.length || outbox.some(e => e.item === id)))
-    .map(([id, item]) => ({
-        id: uuid(),
-        ts: isoLocal(),
-        item: id,
-        ...(item.reading ? { reading: item.reading } : {}),
-        gloss: item.gloss,
-        keys: item.keys,
-        kind: item.kind ?? 'word',
-        source: item.createAsEdit ? 'lens-edit' : 'lens',
-    }));
+const creations = (data, outbox) => {
+    const queued = new Set(outbox.map(e => e.item));
+    return Object.entries(data.items)
+        .filter(([id, item]) => !item.synced && (item.keys.length || queued.has(id)))
+        .map(([id, item]) => ({
+            id: uuid(),
+            ts: isoLocal(),
+            item: id,
+            ...(item.reading ? { reading: item.reading } : {}),
+            gloss: item.gloss,
+            keys: item.keys,
+            kind: item.kind ?? 'word',
+            source: item.createAsEdit ? 'lens-edit' : 'lens',
+        }));
+};
 
 const byTime = outbox => outbox
     .map((e, i) => [e, i])

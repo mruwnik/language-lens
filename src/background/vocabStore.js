@@ -54,12 +54,22 @@ export const readLang = async lang => {
     return { data: stored ? withDefaults(lang, stored) : null, outbox };
 };
 
+/** Events by item, in outbox order; grouped once, since a sync touches most items. */
+const eventsByItem = outbox => {
+    const byItem = new Map();
+    outbox.forEach(e => {
+        if (!e.event) return;
+        if (!byItem.has(e.item)) byItem.set(e.item, []);
+        byItem.get(e.item).push(e);
+    });
+    return byItem;
+};
+
 export const refold = (data, outbox, ids) => {
+    const byItem = eventsByItem(outbox);
     ids.forEach(id => {
         const item = Object.hasOwn(data.items, id) && data.items[id];
-        if (!item) return;
-        const events = outbox.filter(e => e.item === id && e.event);
-        Object.assign(item, fold(events, item.base));
+        if (item) Object.assign(item, fold(byItem.get(id) ?? [], item.base));
     });
 };
 
@@ -69,9 +79,9 @@ const compact = ({ data, outbox }) => {
     const cutDay = localDay(sorted[sorted.length - MAX_OUTBOX].ts);
     const old = sorted.filter(e => localDay(e.ts) < cutDay);
     const oldIds = new Set(old.map(e => e.id));
-    new Set(old.map(e => e.item)).forEach(id => {
-        const item = data.items[id];
-        if (item) item.base = fold(old.filter(e => e.item === id && e.event), item.base);
+    eventsByItem(old).forEach((events, id) => {
+        const item = Object.hasOwn(data.items, id) && data.items[id];
+        if (item) item.base = fold(events, item.base);
     });
     const kept = outbox.filter(e => !oldIds.has(e.id));
     outbox.splice(0, outbox.length, ...kept);
