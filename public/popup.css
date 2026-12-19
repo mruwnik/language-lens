@@ -1,0 +1,628 @@
+:root {
+  color-scheme: light dark;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Hiragino Sans", "Noto Sans CJK JP", sans-serif;
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --radius: 8px;
+  --radius-sm: 6px;
+  --control-h: 32px;
+
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --surface-2: #f7f8fa;
+  --border: #e2e4e9;
+  --border-strong: #c9cdd4;
+  --text: #1f2328;
+  --muted: #5f6672;
+  --faint: #9aa0a9;
+  --accent: #2f6fde;
+  --accent-hover: #255bbd;
+  --accent-soft: #e7effc;
+  --on-accent: #ffffff;
+  --focus: rgba(47, 111, 222, 0.35);
+  --ok: #1f7a45;
+  --ok-soft: #e3f3e9;
+  --warn: #8a5a00;
+  --warn-soft: #fdf3dc;
+  --danger: #c0352b;
+  --danger-soft: #fbe9e7;
+  --bar-input: #2f6fde;
+  --bar-output: #3aa36b;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.06);
+  --overlay: rgba(15, 18, 24, 0.45);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171b;
+    --surface: #1e2126;
+    --surface-2: #252930;
+    --border: #2f343c;
+    --border-strong: #434a55;
+    --text: #e6e8eb;
+    --muted: #a2a9b4;
+    --faint: #6b727d;
+    --accent: #6c9ef8;
+    --accent-hover: #8bb3fa;
+    --accent-soft: #24324a;
+    --on-accent: #0d1420;
+    --focus: rgba(108, 158, 248, 0.45);
+    --ok: #6fcf97;
+    --ok-soft: #1c3327;
+    --warn: #e8b85c;
+    --warn-soft: #3a2f17;
+    --danger: #f08178;
+    --danger-soft: #3d2120;
+    --bar-input: #6c9ef8;
+    --bar-output: #5cc28b;
+    --shadow: none;
+    --overlay: rgba(0, 0, 0, 0.6);
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+
+body {
+  width: 400px;
+  margin: 0;
+  padding: var(--s3);
+  font: 14px/1.45 var(--font);
+  color: var(--text);
+  background: var(--bg);
+}
+
+body.in-tab {
+  width: auto;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: var(--s5) var(--s4);
+}
+
+h1, h2 { margin: 0; font-weight: 600; }
+h1 { font-size: 16px; }
+h2 { font-size: 14px; margin-bottom: var(--s3); }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---- Layout ---- */
+
+.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  margin-bottom: var(--s3);
+  padding: 0 var(--s1);
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: var(--s4);
+  margin-bottom: var(--s3);
+}
+
+details.card { padding: 0; }
+
+details.card > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  border-radius: var(--radius);
+}
+
+details.card > summary::-webkit-details-marker { display: none; }
+
+details.card > summary::after {
+  content: "";
+  margin-left: auto;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--faint);
+  border-bottom: 2px solid var(--faint);
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+
+details.card[open] > summary::after { transform: rotate(45deg); }
+details.card > summary:hover { background: var(--surface-2); }
+details.card[open] > summary { border-bottom: 1px solid var(--border); border-radius: var(--radius) var(--radius) 0 0; }
+
+details.card > :not(summary) { padding: var(--s4); }
+
+.stack, .llm-settings, .domain-settings, .sync-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.setting-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.setting-group label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.setting-help { font-size: 12px; color: var(--muted); }
+.pre-line { white-space: pre-line; }
+
+.field-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s3);
+}
+
+.model-row, .button-row {
+  display: flex;
+  gap: var(--s2);
+}
+
+.model-row select { flex: 1; min-width: 0; }
+
+/* ---- Controls ---- */
+
+input, select, textarea, button { font: inherit; color: inherit; }
+
+input:not([type="file"]), select, textarea {
+  width: 100%;
+  min-height: var(--control-h);
+  padding: var(--s1) var(--s3);
+  font-size: 13px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+textarea {
+  padding: var(--s2) var(--s3);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  resize: vertical;
+}
+
+input::placeholder, textarea::placeholder { color: var(--faint); }
+
+:is(input, select, textarea, button):focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus);
+}
+
+.lang-select { width: auto; max-width: 60%; font-weight: 500; }
+
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  min-height: var(--control-h);
+  padding: 0 var(--s3);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+button:hover { background: var(--surface-2); border-color: var(--faint); }
+button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+button.primary, .use-suggestion {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+button.primary:hover, .use-suggestion:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.suggest-btn {
+  margin-top: var(--s3);
+  border-style: dashed;
+  color: var(--accent);
+}
+
+/* ---- Notices ---- */
+
+.status:empty, .limit-alerts:empty { display: none; }
+
+.status {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  margin-bottom: var(--s3);
+  padding: var(--s2) var(--s3);
+  font-size: 13px;
+  border: 1px solid transparent;
+  border-left-width: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--text);
+}
+
+/* Stays put, so it doesn't stack on the transient status above it. */
+.status.llm-status { position: static; }
+.status.warning { background: var(--warn-soft); border-color: var(--warn); }
+.status.success { background: var(--ok-soft); border-color: var(--ok); }
+
+.limit-alerts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-bottom: var(--s3);
+}
+
+.limit-alert, .limit-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  padding: 2px var(--s2);
+  font-size: 12px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+
+.limit-indicator:empty { display: none; }
+.limit-alert.warning, .limit-indicator.warning { background: var(--warn-soft); color: var(--warn); }
+.limit-alert.danger, .limit-indicator.danger { background: var(--danger-soft); color: var(--danger); }
+.limit-indicator.ok { background: var(--ok-soft); color: var(--ok); }
+
+.badge {
+  padding: 1px var(--s2);
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+
+.badge:empty { display: none; }
+.badge[data-state="ok"] { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+.badge[data-state="warning"] { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.badge[data-state="error"] { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
+
+/* ---- Sync status ---- */
+
+.sync-status {
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+}
+
+.sync-status:empty { display: none; }
+
+.sync-row {
+  display: grid;
+  grid-template-columns: 80px 1fr;
+  gap: var(--s2);
+  padding: 2px 0;
+}
+
+.sync-row dt { color: var(--muted); }
+.sync-row dd { margin: 0; overflow-wrap: anywhere; }
+.sync-row[data-row="account"] dd::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--s2);
+  border-radius: 50%;
+  background: var(--faint);
+}
+.sync-row[data-row="account"][data-state="ok"] dd::before { background: var(--ok); }
+.sync-row[data-row="error"] dd, .sync-row[data-row="note"][data-state="error"] dd { color: var(--danger); }
+.sync-row[data-row="note"] { grid-template-columns: 1fr; }
+.sync-row[data-row="note"] dt { display: none; }
+
+/* ---- Word list ---- */
+
+.search-container {
+  display: flex;
+  gap: var(--s2);
+  margin-bottom: var(--s3);
+}
+
+.search-container input { flex: 1; min-width: 0; }
+
+.word-actions { display: flex; gap: var(--s2); }
+
+.word-list {
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+/* Narrow: the native word over its English key, then the actions. */
+.word-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px 28px 64px 28px;
+  grid-template-areas:
+    "native speak kanji retire delete"
+    "key    speak kanji retire delete";
+  column-gap: var(--s1);
+  align-items: center;
+  padding: 6px var(--s3);
+  border-bottom: 1px solid var(--border);
+}
+
+.word-item > :nth-child(1) { grid-area: key; }
+.word-item > :nth-child(2) { grid-area: native; }
+.word-item > :nth-child(3) { grid-area: speak; }
+.word-item > :nth-child(4) { grid-area: kanji; }
+.word-item > :nth-child(5) { grid-area: retire; }
+.word-item > :nth-child(6) { grid-area: delete; }
+
+.word-item > :nth-child(-n+2) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#wordList > .word-item:last-child { border-bottom: none; }
+#wordList > .word-item:hover { background: var(--surface-2); }
+
+.word-key { font-size: 12px; color: var(--muted); }
+.word-native { font-size: 16px; line-height: 1.7; }
+
+rt { font-size: 0.55em; color: var(--muted); }
+
+.word-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  grid-template-areas: "native speak kanji retire delete";
+  padding-top: var(--s1);
+  padding-bottom: var(--s1);
+  background: var(--surface-2);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.word-header > :nth-child(1) { display: none; }
+.word-header > :nth-child(2) { display: flex; align-items: center; gap: var(--s2); line-height: 1.4; }
+.word-header > :nth-child(4) { text-align: center; }
+
+.word-item.retired .word-native,
+.word-item.retired .word-key { color: var(--faint); }
+.word-item.retired .word-native { text-decoration: line-through; text-decoration-color: var(--border-strong); }
+.word-item.retired rt { color: var(--faint); }
+
+.speak-btn, .kanji-toggle, .delete-btn {
+  width: 28px;
+  min-height: 28px;
+  padding: 0;
+  font-size: 14px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+.speak-btn:hover, .kanji-toggle:hover { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.delete-btn { font-size: 18px; }
+.delete-btn:hover { background: var(--danger-soft); border-color: transparent; color: var(--danger); }
+
+.kanji-toggle { color: var(--faint); }
+.kanji-toggle.active { color: var(--ok); }
+
+.word-header .kanji-toggle {
+  width: auto;
+  min-height: 20px;
+  padding: 0 var(--s2);
+  font-size: 11px;
+  letter-spacing: 0;
+  border: 1px solid var(--border-strong);
+  color: var(--faint);
+}
+
+.word-header .kanji-toggle.active { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+
+.retire-btn {
+  min-height: 24px;
+  padding: 0 var(--s2);
+  font-size: 12px;
+  color: var(--muted);
+  background: transparent;
+}
+
+.word-item.retired .retire-btn { color: var(--accent); border-color: var(--accent); }
+
+.undo-container { display: flex; flex-direction: column; gap: var(--s1); margin-bottom: var(--s2); }
+
+.undo-message {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--s1) var(--s1) var(--s1) var(--s3);
+  font-size: 13px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  animation: slideIn 0.2s ease-out;
+}
+
+@keyframes slideIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+
+.undo-btn { min-height: 26px; border-color: transparent; background: transparent; color: var(--accent); }
+.undo-btn:hover { background: var(--accent-soft); border-color: transparent; }
+
+/* ---- Add word ---- */
+
+.add-word-form { display: flex; gap: var(--s2); }
+.add-word-form input { flex: 1; min-width: 0; padding: var(--s1) var(--s2); }
+
+/* ---- Token usage ---- */
+
+.token-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s2);
+  margin-bottom: var(--s3);
+}
+
+.token-header select { width: auto; }
+.token-stats { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); font-size: 13px; color: var(--muted); }
+.token-stats strong { color: var(--text); font-weight: 600; }
+
+.token-histogram {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 200px;
+  padding-bottom: 36px;
+  border-bottom: 1px solid var(--border);
+}
+
+.histogram-day {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.histogram-bar { width: 100%; max-width: 28px; border-radius: 2px 2px 0 0; transition: height 0.3s ease; }
+.histogram-bar.input, .input-color { background: var(--bar-input); }
+.histogram-bar.output, .output-color { background: var(--bar-output); }
+
+.histogram-label {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 50%;
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+  transform: rotate(-45deg);
+  transform-origin: right top;
+}
+
+/* Long ranges: label every 7th day only (the tooltip is the first child). */
+.token-histogram:has(> .histogram-day:nth-child(16)) .histogram-label { display: none; }
+.token-histogram:has(> .histogram-day:nth-child(16)) .histogram-day:nth-child(7n + 2) .histogram-label { display: block; }
+
+.histogram-tooltip {
+  position: absolute;
+  z-index: 100;
+  display: none;
+  padding: var(--s1) var(--s2);
+  font-size: 12px;
+  white-space: pre-line;
+  pointer-events: none;
+  background: var(--text);
+  color: var(--surface);
+  border-radius: var(--radius-sm);
+}
+
+.token-legend {
+  display: flex;
+  justify-content: center;
+  gap: var(--s4);
+  margin-top: var(--s3);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.legend-item { display: inline-flex; align-items: center; gap: var(--s2); }
+.legend-color { width: 12px; height: 12px; border-radius: 3px; }
+
+/* ---- Suggestions ---- */
+
+.suggestion-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: var(--s4);
+  background: var(--overlay);
+}
+
+.suggestion-content {
+  width: 100%;
+  max-width: 420px;
+  max-height: 85vh;
+  overflow-y: auto;
+  padding: var(--s4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.suggestion-list { margin: var(--s3) 0; }
+
+.suggestion-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px var(--s2);
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.suggestion-word { font-weight: 600; }
+.suggestion-translation { grid-column: 1; font-size: 15px; }
+.suggestion-desc { grid-column: 1 / -1; font-size: 12px; color: var(--muted); }
+.use-suggestion { grid-row: 1 / span 2; grid-column: 2; align-self: center; }
+.no-suggestions:empty { display: none; }
+.no-suggestions { font-size: 13px; color: var(--muted); }
+
+.modal-buttons { display: flex; justify-content: flex-end; gap: var(--s2); }
+
+/* ---- Wide (options tab) ---- */
+
+@media (min-width: 560px) {
+  .word-item {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 28px 28px 64px 28px;
+    grid-template-areas: "key native speak kanji retire delete";
+    column-gap: var(--s2);
+  }
+
+  .word-header > :nth-child(1) { display: block; }
+  .word-key { font-size: 13px; color: var(--text); }
+  .word-list { max-height: 480px; }
+}

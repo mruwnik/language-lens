@@ -2,6 +2,7 @@
 // window takes focus, which would end a flow run from here.
 const SETTINGS_KEY = "syncSettings";
 const STATUS_KEY = "syncStatus";
+const AUTH_KEY = "syncAuth";
 
 const loadSettings = async () => ({
   enabled: false, server: "", decks: {},
@@ -20,12 +21,57 @@ const serverUrl = (value) => {
   }
 };
 
-export const renderSyncStatus = (status, signedIn) => {
+// The background stores only the latest status, so a failure hides the previous sync's time.
+let signedIn = false;
+let stored;
+// What this popup is doing or why it couldn't; cleared when the background reports.
+let note;
+
+const row = (name, label, value) => {
+  const node = document.createElement("div");
+  node.className = "sync-row";
+  node.dataset.row = name;
+  const dt = document.createElement("dt");
+  dt.textContent = label;
+  const dd = document.createElement("dd");
+  dd.textContent = value;
+  node.append(dt, dd);
+  return node;
+};
+
+const when = (at) => (at ? new Date(at).toLocaleString() : "");
+
+const render = () => {
   const box = document.getElementById("syncStatus");
   if (!box) return;
-  const text = status?.message ?? (signedIn ? "Logged in" : "Not logged in");
-  box.textContent = status?.at ? `${text} (${new Date(status.at).toLocaleString()})` : text;
-  box.dataset.state = status?.state ?? "";
+  const state = stored?.state ?? "";
+  const loggedIn = signedIn && state !== "login";
+  const failed = state === "error" || state === "login";
+  const rows = [row("account", "Account", loggedIn ? "Logged in" : "Not logged in")];
+  rows[0].dataset.state = loggedIn ? "ok" : "";
+  if (state === "ok") rows.push(row("synced", "Last sync", when(stored.at)));
+  if (failed) rows.push(row("error", "Last error", [stored.message, when(stored.at)].filter(Boolean).join(" · ")));
+  if (note?.message && note.message !== stored?.message) {
+    const noteRow = row("note", "", note.message);
+    noteRow.dataset.state = note.state ?? "";
+    rows.push(noteRow);
+  }
+  box.replaceChildren(...rows);
+
+  const badge = document.getElementById("syncBadge");
+  if (!badge) return;
+  const off = document.getElementById("syncBackend")?.value !== "sync";
+  const [text, tone] = off ? ["Off", ""]
+    : !loggedIn ? ["Logged out", "warning"]
+    : failed ? ["Error", "error"]
+    : ["On", "ok"];
+  badge.textContent = text;
+  badge.dataset.state = tone;
+};
+
+const showNote = (status) => {
+  note = status;
+  render();
 };
 
 /** Wires the section; returns `showDeck(lang)` for language switches. */
@@ -45,14 +91,20 @@ export async function initSyncSettings() {
   server.value = settings.server;
   fields.hidden = !settings.enabled;
 
-  const { [STATUS_KEY]: status, syncAuth } = await browser.storage.local.get([STATUS_KEY, "syncAuth"]);
-  renderSyncStatus(status, Boolean(syncAuth));
+  const { [STATUS_KEY]: status, [AUTH_KEY]: auth } = await browser.storage.local.get([STATUS_KEY, AUTH_KEY]);
+  signedIn = Boolean(auth);
+  stored = status;
+  render();
   browser.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes[STATUS_KEY]) renderSyncStatus(changes[STATUS_KEY].newValue, true);
+    if (area !== "local" || !(changes[STATUS_KEY] || changes[AUTH_KEY])) return;
+    if (changes[AUTH_KEY]) signedIn = Boolean(changes[AUTH_KEY].newValue);
+    if (changes[STATUS_KEY]) [stored, note] = [changes[STATUS_KEY].newValue, null];
+    render();
   });
 
   backend.addEventListener("change", async () => {
     fields.hidden = backend.value !== "sync";
+    render();
     await saveSettings({ enabled: backend.value === "sync" });
   });
   server.addEventListener("change", async () => {
@@ -68,7 +120,7 @@ export async function initSyncSettings() {
   login.addEventListener("click", () => {
     const url = serverUrl(server.value);
     if (!url) {
-      renderSyncStatus({ state: "error", message: "Enter the server's URL first" });
+      showNote({ state: "error", message: "Enter the server's URL first" });
       return;
     }
     // Must be asked for synchronously in the click, or the browser refuses.
@@ -80,20 +132,22 @@ export async function initSyncSettings() {
     }
     granted.then(async (ok) => {
       if (!ok) {
-        renderSyncStatus({ state: "error", message: "Access to the server was not granted" });
+        showNote({ state: "error", message: "Access to the server was not granted" });
         return;
       }
       await saveSettings({ server: url, enabled: true });
       backend.value = "sync";
       fields.hidden = false;
-      renderSyncStatus({ state: "", message: "Logging in…" });
+      showNote({ state: "", message: "Logging in…" });
       const result = await browser.runtime.sendMessage({ type: "SYNC_LOGIN", server: url });
-      if (result?.state !== "ok") renderSyncStatus(result);
+      if (result?.state !== "ok") showNote(result);
     });
   });
   syncNow.addEventListener("click", async () => {
-    renderSyncStatus({ state: "", message: "Syncing…" });
-    renderSyncStatus(await browser.runtime.sendMessage({ type: "SYNC_NOW" }));
+    showNote({ state: "", message: "Syncing…" });
+    // The outcome arrives through storage.
+    await browser.runtime.sendMessage({ type: "SYNC_NOW" });
+    showNote(null);
   });
 
   return async (newLang) => {

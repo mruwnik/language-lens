@@ -2,841 +2,14 @@
 <html>
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Language Lens</title>
-  <style>
-    body {
-      width: 500px;
-      padding: 16px;
-      font-family: system-ui, -apple-system, sans-serif;
-      color: #333;
-    }
-    .section {
-      margin-bottom: 24px;
-      background: #fff;
-      border-radius: 8px;
-      padding: 16px;
-      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
-    }
-    .word-list {
-      max-height: 300px;
-      overflow-y: auto;
-      border: 1px solid #eee;
-      border-radius: 4px;
-      margin-top: 12px;
-    }
-    .word-item {
-      display: grid;
-      grid-template-columns: minmax(80px, 1fr) minmax(120px, 1.5fr) auto auto auto auto;
-      gap: 12px;
-      padding: 12px;
-      border-bottom: 1px solid #eee;
-      align-items: center;
-      font-size: 14px;
-    }
-    .word-item:last-child {
-      border-bottom: none;
-    }
-    .word-item:hover {
-      background: #f8f9fa;
-    }
-    .word-header {
-      font-weight: 500;
-      color: #666;
-      padding: 8px 12px;
-      background: #f8f9fa;
-      border-bottom: 1px solid #eee;
-    }
-    .word-header > div {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    button {
-      padding: 6px 12px;
-      cursor: pointer;
-      border: 1px solid #ddd;
-      background: #fff;
-      border-radius: 4px;
-      font-size: 13px;
-      transition: all 0.2s;
-    }
-    button:hover {
-      background: #f8f9fa;
-      border-color: #ccc;
-    }
-    .word-item.retired > div {
-      color: #aaa;
-    }
-    .retire-btn {
-      font-size: 12px;
-      padding: 4px 8px;
-      color: #666;
-    }
-    .delete-btn {
-      color: #dc3545;
-      border-color: #dc3545;
-    }
-    .delete-btn:hover {
-      background: #dc3545;
-      color: white;
-      border-color: #dc3545;
-    }
-    .api-section {
-      display: grid;
-      grid-template-columns: 1fr auto;
-      gap: 16px;
-      align-items: start;
-    }
-    .api-section > div {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      flex: 1;
-    }
-    h2 {
-      margin: 0 0 8px 0;
-      font-size: 16px;
-      color: #2c3e50;
-    }
-    input[type="text"], input[type="password"] {
-      padding: 8px 12px;
-      border: 1px solid #ddd;
-      border-radius: 4px;
-      font-size: 14px;
-      width: 100%;
-      box-sizing: border-box;
-    }
-    input[type="text"]:focus, input[type="password"]:focus {
-      outline: none;
-      border-color: #80bdff;
-      box-shadow: 0 0 0 2px rgba(0,123,255,0.25);
-    }
-    .add-word-form {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 8px;
-      margin-top: 12px;
-    }
-    #addWord {
-      background: #007bff;
-      color: white;
-      border: none;
-    }
-    #addWord:hover {
-      background: #0056b3;
-    }
-    #saveKey {
-      background: #28a745;
-      color: white;
-      border: none;
-      padding: 8px 16px;
-      margin-top: 36px;
-    }
-    #saveKey:hover {
-      background: #218838;
-    }
-    .undo-container {
-      margin-bottom: 12px;
-    }
-    .undo-message {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 8px 12px;
-      background: #f8f9fa;
-      border: 1px solid #eee;
-      border-radius: 4px;
-      margin-bottom: 4px;
-      font-size: 14px;
-      animation: slideIn 0.2s ease-out;
-    }
-    .undo-message:last-child {
-      margin-bottom: 0;
-    }
-    @keyframes slideIn {
-      from {
-        opacity: 0;
-        transform: translateY(-8px);
-      }
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
-    }
-    .undo-btn {
-      background: transparent;
-      color: #007bff;
-      border: none;
-      padding: 4px 8px;
-      font-size: 13px;
-      cursor: pointer;
-    }
-    .undo-btn:hover {
-      text-decoration: underline;
-      background: transparent;
-    }
-    .lang-section {
-      display: grid;
-      grid-template-columns: 1fr auto;
-      gap: 12px;
-      align-items: center;
-    }
-    .lang-select {
-      padding: 6px 12px;
-      border: 1px solid #ddd;
-      border-radius: 4px;
-      font-size: 14px;
-    }
-    .lang-select option {
-      padding: 8px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .lang-select option:hover {
-      background-color: #f8f9fa;
-    }
-    .speak-btn {
-      background: none;
-      border: none;
-      padding: 4px;
-      cursor: pointer;
-      color: #666;
-      font-size: 16px;
-    }
-    .speak-btn:hover {
-      color: #007bff;
-    }
-    .speak-btn:disabled {
-      color: #ccc;
-      cursor: not-allowed;
-    }
-    ruby {
-      display: inline-flex;
-      flex-direction: column;
-      align-items: center;
-      line-height: 1.2;
-    }
-    rt {
-      font-size: 0.6em;
-      color: #666;
-      text-align: center;
-      white-space: nowrap;
-    }
-    .kanji-toggle {
-      background: none;
-      border: 1px solid #ccc;
-      padding: 2px 6px;
-      border-radius: 4px;
-      cursor: pointer;
-      color: #666;
-      font-size: 14px;
-      min-width: 28px;
-      text-align: center;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .kanji-toggle:hover {
-      background: #f0f0f0;
-      border-color: #999;
-    }
-    .kanji-toggle.active {
-      background: #e8f0fe;
-      color: #28a745;
-      border-color: #28a745;
-    }
-    .kanji-toggle:not(.active) {
-      color: #dc3545;
-    }
-    .search-container {
-      margin-bottom: 12px;
-    }
-    #wordSearch {
-      width: 100%;
-      padding: 8px 12px;
-      border: 1px solid #ddd;
-      border-radius: 4px;
-      font-size: 14px;
-      box-sizing: border-box;
-    }
-    #wordSearch:focus {
-      outline: none;
-      border-color: #80bdff;
-      box-shadow: 0 0 0 2px rgba(0,123,255,0.25);
-    }
-    .llm-settings {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      margin-bottom: 16px;
-    }
-    .setting-group {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .setting-group label {
-      font-size: 14px;
-      color: #666;
-    }
-    .setting-group input[type="number"] {
-      padding: 8px 12px;
-      border: 1px solid #ddd;
-      border-radius: 4px;
-      font-size: 14px;
-      background: white;
-    }
-    .setting-group input[type="number"]:focus {
-      outline: none;
-      border-color: #80bdff;
-      box-shadow: 0 0 0 2px rgba(0,123,255,0.25);
-    }
-    .setting-help {
-      font-size: 12px;
-      color: #666;
-      margin-top: -2px;
-    }
-    .setting-select {
-      padding: 8px 12px;
-      border: 1px solid #ddd;
-      border-radius: 4px;
-      font-size: 14px;
-      background: white;
-    }
-    .setting-select:focus {
-      outline: none;
-      border-color: #80bdff;
-      box-shadow: 0 0 0 2px rgba(0,123,255,0.25);
-    }
-    .setting-textarea {
-      padding: 8px 12px;
-      border: 1px solid #ddd;
-      border-radius: 4px;
-      font-size: 14px;
-      background: white;
-      width: 100%;
-      box-sizing: border-box;
-      resize: vertical;
-      font-family: monospace;
-    }
-    .setting-textarea:focus {
-      outline: none;
-      border-color: #80bdff;
-      box-shadow: 0 0 0 2px rgba(0,123,255,0.25);
-    }
-    #saveSettings {
-      background: #28a745;
-      color: white;
-      border: none;
-      padding: 8px 16px;
-      border-radius: 4px;
-      cursor: pointer;
-      font-size: 14px;
-      align-self: flex-start;
-    }
-    #saveSettings:hover {
-      background: #218838;
-    }
-    .token-usage {
-      margin-top: 12px;
-    }
-    .token-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 8px;
-    }
-    .token-stats {
-      display: flex;
-      gap: 12px;
-    }
-    .stat-item {
-      display: flex;
-      gap: 4px;
-    }
-    .limit-indicator {
-      font-size: 12px;
-      padding: 2px 6px;
-      border-radius: 4px;
-      margin-left: 8px;
-    }
-    .limit-indicator.warning {
-      background: #fff3cd;
-      color: #856404;
-      border: 1px solid #ffeeba;
-    }
-    .limit-indicator.danger {
-      background: #f8d7da;
-      color: #721c24;
-      border: 1px solid #f5c6cb;
-    }
-    .limit-indicator.ok {
-      background: #d4edda;
-      color: #155724;
-      border: 1px solid #c3e6cb;
-    }
-    .token-histogram {
-      height: 200px;
-      display: flex;
-      align-items: flex-end;
-      gap: 4px;
-      padding: 12px 0;
-      border-bottom: 1px solid #eee;
-      position: relative;
-      background: white;
-    }
-    .histogram-day {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 1px;
-      min-width: 20px;
-    }
-    .histogram-bar {
-      width: 100%;
-      border-radius: 2px 2px 0 0;
-      transition: height 0.3s ease;
-    }
-    .histogram-bar.input {
-      background: #007bff;
-      opacity: 0.7;
-    }
-    .histogram-bar.output {
-      background: #28a745;
-      opacity: 0.7;
-    }
-    .histogram-label {
-      font-size: 10px;
-      color: #666;
-      transform: rotate(-45deg);
-      transform-origin: right top;
-      margin-top: 8px;
-      white-space: nowrap;
-    }
-    .histogram-tooltip {
-      position: absolute;
-      background: rgba(0, 0, 0, 0.8);
-      color: white;
-      padding: 4px 8px;
-      border-radius: 4px;
-      font-size: 12px;
-      pointer-events: none;
-      z-index: 100;
-      display: none;
-      white-space: pre-line;
-    }
-    .token-legend {
-      display: flex;
-      justify-content: space-between;
-      margin-top: 8px;
-    }
-    .legend-item {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-    }
-    .legend-color {
-      width: 20px;
-      height: 10px;
-      border-radius: 4px;
-      margin-bottom: 4px;
-    }
-    .input-color {
-      background: #007bff;
-    }
-    .output-color {
-      background: #28a745;
-    }
-    details summary {
-      cursor: pointer;
-      font-size: 18px;
-      font-weight: 500;
-      margin-bottom: 12px;
-      color: #333;
-      user-select: none;
-    }
-    
-    details summary:hover {
-      color: #007bff;
-    }
-
-    details[open] summary {
-      margin-bottom: 16px;
-    }
-    .suggest-btn {
-      margin-top: 12px;
-      width: 100%;
-      background: #6c757d;
-      color: white;
-      border: none;
-      padding: 8px;
-      border-radius: 4px;
-    }
-    .suggest-btn:hover {
-      background: #5a6268;
-    }
-
-    .suggestion-modal {
-      position: fixed;
-      top: 0;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      background: rgba(0, 0, 0, 0.5);
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      z-index: 1000;
-    }
-
-    .suggestion-content {
-      background: white;
-      padding: 20px;
-      border-radius: 8px;
-      max-width: 400px;
-      width: 90%;
-      max-height: 80vh;
-      overflow-y: auto;
-    }
-
-    .suggestion-list {
-      margin: 16px 0;
-    }
-
-    .suggestion-item {
-      display: grid;
-      grid-template-columns: 1fr auto;
-      gap: 8px;
-      padding: 12px;
-      border-bottom: 1px solid #eee;
-    }
-
-    .suggestion-word {
-      font-weight: 500;
-    }
-
-    .suggestion-translation {
-      color: #28a745;
-      grid-column: 1 / -1;
-    }
-
-    .suggestion-desc {
-      grid-column: 1 / -1;
-      color: #666;
-      font-size: 0.9em;
-      margin-top: 4px;
-    }
-
-    .use-suggestion {
-      background: #007bff;
-      color: white;
-      border: none;
-      padding: 4px 8px;
-      border-radius: 4px;
-      cursor: pointer;
-      height: fit-content;
-    }
-
-    .use-suggestion:hover {
-      background: #0056b3;
-    }
-
-    .close-modal {
-      width: 100%;
-      padding: 8px;
-      background: #6c757d;
-      color: white;
-      border: none;
-      border-radius: 4px;
-      cursor: pointer;
-      margin-top: 16px;
-    }
-
-    .close-modal:hover {
-      background: #5a6268;
-    }
-    .limit-alerts {
-      position: sticky;
-      top: 0;
-      z-index: 100;
-      padding: 8px 16px;
-      display: flex;
-      gap: 8px;
-      justify-content: flex-end;
-      background: white;
-      border-bottom: 1px solid #eee;
-      min-height: 32px;
-    }
-    .limit-alert {
-      font-size: 13px;
-      padding: 4px 12px;
-      border-radius: 4px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .limit-alert.warning {
-      background: #fff3cd;
-      color: #856404;
-      border: 1px solid #ffeeba;
-    }
-    .limit-alert.danger {
-      background: #f8d7da;
-      color: #721c24;
-      border: 1px solid #f5c6cb;
-    }
-    .limit-alert-icon {
-      font-size: 16px;
-    }
-    .domain-settings {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      margin-bottom: 16px;
-    }
-    #domainList {
-      min-height: 80px;
-    }
-    #domainFilterDetails[open] summary {
-      margin-bottom: 16px;
-      color: #007bff;
-    }
-    #domainFilterDetails summary:hover {
-      color: #0056b3;
-    }
-    .save-btn {
-      background: #28a745;
-      color: white;
-      border: none;
-      padding: 8px 16px;
-      border-radius: 4px;
-      cursor: pointer;
-      font-size: 14px;
-      align-self: flex-start;
-      margin-top: 12px;
-    }
-    .save-btn:hover {
-      background: #218838;
-    }
-    .word-actions {
-      display: flex;
-      gap: 8px;
-      margin-top: 8px;
-    }
-
-    .action-btn {
-      background: #6c757d;
-      color: white;
-      border: none;
-      padding: 6px 12px;
-      border-radius: 4px;
-      cursor: pointer;
-      font-size: 13px;
-      flex: 1;
-    }
-
-    .action-btn:hover {
-      background: #5a6268;
-    }
-
-    body.in-tab {
-      margin: 0 auto;
-    }
-
-    .model-row {
-      display: flex;
-      gap: 8px;
-    }
-
-    .model-row select {
-      flex: 1;
-    }
-
-    [hidden] {
-      display: none !important;
-    }
-
-    .status:empty {
-      display: none;
-    }
-
-    .status {
-      position: sticky;
-      top: 0;
-      z-index: 10;
-      padding: 8px 12px;
-      margin-bottom: 12px;
-      border-radius: 4px;
-      background: #f8d7da;
-      color: #721c24;
-    }
-
-    /* Stays put, so it doesn't stack on the transient status above it. */
-    .status.llm-status {
-      position: static;
-    }
-
-    .status.warning {
-      background: #fff3cd;
-      color: #856404;
-    }
-
-    .status.success {
-      background: #d4edda;
-      color: #155724;
-    }
-  </style>
+  <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <div id="limitAlerts" class="limit-alerts"></div>
-  <div id="status" class="status" role="status" aria-live="polite"></div>
-  <div id="llmStatus" class="status llm-status" role="alert" hidden></div>
-
-  <div class="section api-section">
-    <details id="LLMDetails">
-      <summary>LLM Settings</summary>
-      <div>
-        <div class="llm-settings">
-          <div class="setting-group">
-            <label for="llmProvider">Provider</label>
-            <select id="llmProvider" class="setting-select">
-              <option value="openai">OpenAI</option>
-              <option value="anthropic">Anthropic (Claude)</option>
-              <option value="openwebui">OpenWebUI (Local)</option>
-              <option value="google">Google (Gemini)</option>
-            </select>
-          </div>
-          
-          <div class="setting-group" id="baseUrlGroup" hidden>
-            <label for="baseUrl">Server URL</label>
-            <input type="url" id="baseUrl" placeholder="http://localhost:5000" autocomplete="off" spellcheck="false" />
-            <span class="setting-help">OpenAI-compatible server root; requests go to /v1/chat/completions.</span>
-          </div>
-
-          <div class="setting-group">
-            <label for="apiKey">API Key</label>
-            <input type="password" id="apiKey" placeholder="Enter API key..." autocomplete="off" spellcheck="false" />
-          </div>
-
-          <div class="setting-group">
-            <label for="llmModel">Model</label>
-            <div class="model-row">
-              <select id="llmModel" class="setting-select"></select>
-              <button id="refreshModels" class="action-btn" title="Reload the provider's model list">Refresh</button>
-            </div>
-          </div>
-
-          <div class="setting-group">
-            <label for="suggestionModel">Model for word suggestions</label>
-            <select id="suggestionModel" class="setting-select"></select>
-            <span class="setting-help">Suggestions are rare, so a stronger model is affordable here.</span>
-          </div>
-
-          <div class="setting-group">
-            <label for="dailyTokenLimit">Daily Token Limit (in millions)</label>
-            <input type="number" id="dailyTokenLimit" placeholder="No limit" min="0" step="0.0001" />
-            <span class="setting-help">Total tokens per day in millions (e.g. 1.5432 = 1.5432M tokens). Leave empty for no limit.</span>
-          </div>
-
-          <div class="setting-group">
-            <label for="monthlyTokenLimit">Monthly Token Limit (in millions)</label>
-            <input type="number" id="monthlyTokenLimit" placeholder="No limit" min="0" step="0.0001" />
-            <span class="setting-help">Total tokens per month in millions (e.g. 5.1234 = 5.1234M tokens). Leave empty for no limit.</span>
-          </div>
-        </div>
-      </div>
-    </details>
-  </div>
-
-  <div class="section">
-    <details id="domainFilterDetails">
-      <summary>Domain Filtering</summary>
-      <div class="domain-settings">
-        <div class="setting-group">
-          <label for="domainMode">Filter Mode</label>
-          <select id="domainMode" class="setting-select">
-            <option value="blacklist">Blacklist (block listed URLs)</option>
-            <option value="whitelist">Whitelist (only allow listed URLs)</option>
-          </select>
-        </div>
-
-        <div class="setting-group">
-          <label for="domainList">URL List</label>
-          <textarea id="domainList" class="setting-textarea" rows="4" placeholder="Enter one URL pattern per line, e.g:&#10;example.com&#10;*.example.org&#10;example.com/blog/*&#10;*.example.org/articles/123"></textarea>
-          <span class="setting-help">One URL pattern per line. Use * as wildcard. Examples:&#10;• example.com (matches whole domain)&#10;• *.example.org (matches all subdomains)&#10;• example.com/blog/* (matches all blog pages)&#10;• *.example.org/articles/* (matches articles on all subdomains)</span>
-        </div>
-      </div>
-    </details>
-  </div>
-
-  <div class="section">
-    <details id="syncDetails">
-      <summary>Sync</summary>
-      <div class="sync-settings">
-        <div class="setting-group">
-          <label for="syncBackend">Spaced repetition</label>
-          <select id="syncBackend" class="setting-select">
-            <option value="local">This browser only</option>
-            <option value="sync">This browser, synced with a server</option>
-          </select>
-        </div>
-        <div id="syncFields" hidden>
-          <div class="setting-group">
-            <label for="syncServer">Server URL</label>
-            <input type="url" id="syncServer" placeholder="https://raspberry.example" autocomplete="off" spellcheck="false" />
-          </div>
-          <div class="setting-group">
-            <label for="syncDeck">Deck for this language</label>
-            <input type="text" id="syncDeck" autocomplete="off" spellcheck="false" />
-          </div>
-          <div class="model-row">
-            <button id="syncLogin" class="action-btn">Log in</button>
-            <button id="syncNow" class="action-btn">Sync now</button>
-          </div>
-          <span id="syncStatus" class="setting-help" role="status" aria-live="polite"></span>
-        </div>
-      </div>
-    </details>
-  </div>
-
-  <div class="section">
-    <details id="tokenUsageDetails">
-      <summary>Token Usage</summary>
-      <div class="token-usage">
-        <div class="token-header">
-          <select id="timeRange" class="setting-select">
-            <option value="7">Last 7 days</option>
-            <option value="30">Last 30 days</option>
-            <option value="90">Last 90 days</option>
-          </select>
-          <div class="token-stats">
-            <span class="stat-item">Input: <span id="totalInput">0</span></span>
-            <span class="stat-item">Output: <span id="totalOutput">0</span></span>
-            <span id="dailyLimitIndicator" class="limit-indicator"></span>
-            <span id="monthlyLimitIndicator" class="limit-indicator"></span>
-          </div>
-        </div>
-        <div class="token-histogram">
-          <!-- Bars will be added here -->
-        </div>
-        <div class="token-legend">
-          <div class="legend-item">
-            <span class="legend-color input-color"></span>
-            <span>Input Tokens</span>
-          </div>
-          <div class="legend-item">
-            <span class="legend-color output-color"></span>
-            <span>Output Tokens</span>
-          </div>
-        </div>
-      </div>
-    </details>
-  </div>
-
-  <div class="section lang-section">
-    <h2>Target Language</h2>
+  <header class="app-header">
+    <h1>Language Lens</h1>
+    <label class="visually-hidden" for="targetLang">Target language</label>
     <select id="targetLang" class="lang-select">
       <option value="ja">🇯🇵 Japanese (日本語)</option>
       <option value="zh">🇨🇳 Chinese (中文)</option>
@@ -848,15 +21,19 @@
       <option value="cy">🏴󠁧󠁢󠁷󠁬󠁳󠁿 Welsh (Cymraeg)</option>
       <option value="la">🏛️ Latin (Latina)</option>
     </select>
-  </div>
+  </header>
 
-  <div class="section">
+  <div id="limitAlerts" class="limit-alerts"></div>
+  <div id="status" class="status" role="status" aria-live="polite"></div>
+  <div id="llmStatus" class="status llm-status" role="alert" hidden></div>
+
+  <section class="card">
     <h2>Known Words</h2>
     <div class="search-container">
-      <input type="text" id="wordSearch" placeholder="Search words..." />
+      <input type="search" id="wordSearch" placeholder="Search words…" />
       <div class="word-actions">
-        <button id="exportWords" class="action-btn">Export Words</button>
-        <button id="importWords" class="action-btn">Import Words</button>
+        <button id="exportWords" class="action-btn">Export</button>
+        <button id="importWords" class="action-btn">Import</button>
         <input type="file" id="importFile" accept=".json,application/json" hidden />
       </div>
     </div>
@@ -864,26 +41,148 @@
       <div class="word-item word-header">
         <div>English</div>
         <div>Reading</div>
-        <div>Use Kanji</div>
+        <div></div>
+        <div></div>
         <div></div>
         <div></div>
       </div>
-      <div id="wordList">
-        <!-- Words will be inserted here -->
-      </div>
+      <div id="wordList"></div>
     </div>
-  </div>
+  </section>
 
-  <div class="section">
-    <h2>Add New Word</h2>
+  <section class="card">
+    <h2>Add a Word</h2>
     <div class="add-word-form">
-      <input type="text" id="newEnglish" placeholder="English" />
-      <input type="text" id="newTranslation" placeholder="Translation" />
-      <input type="text" id="newFurigana" placeholder="Furigana" />
-      <button id="addWord">Add</button>
+      <input type="text" id="newEnglish" placeholder="English" aria-label="English" />
+      <input type="text" id="newTranslation" placeholder="Translation" aria-label="Translation" />
+      <input type="text" id="newFurigana" placeholder="Furigana" aria-label="Furigana" />
+      <button id="addWord" class="primary">Add</button>
     </div>
-    <button id="suggestWords" class="suggest-btn">Suggest Related Words</button>
-  </div>
+    <button id="suggestWords" class="suggest-btn">Suggest related words</button>
+  </section>
+
+  <details id="syncDetails" class="card">
+    <summary>Sync <span id="syncBadge" class="badge"></span></summary>
+    <div class="sync-settings">
+      <div class="setting-group">
+        <label for="syncBackend">Spaced repetition</label>
+        <select id="syncBackend" class="setting-select">
+          <option value="local">This browser only</option>
+          <option value="sync">This browser, synced with a server</option>
+        </select>
+      </div>
+      <div id="syncFields" class="stack" hidden>
+        <div class="setting-group">
+          <label for="syncServer">Server URL</label>
+          <input type="url" id="syncServer" placeholder="https://raspberry.example" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="setting-group">
+          <label for="syncDeck">Deck for this language</label>
+          <input type="text" id="syncDeck" autocomplete="off" spellcheck="false" />
+        </div>
+        <dl id="syncStatus" class="sync-status" role="status" aria-live="polite"></dl>
+        <div class="button-row">
+          <button id="syncLogin" class="action-btn primary">Log in</button>
+          <button id="syncNow" class="action-btn">Sync now</button>
+        </div>
+      </div>
+    </div>
+  </details>
+
+  <details id="LLMDetails" class="card">
+    <summary>LLM Settings</summary>
+    <div class="llm-settings">
+      <div class="setting-group">
+        <label for="llmProvider">Provider</label>
+        <select id="llmProvider" class="setting-select">
+          <option value="openai">OpenAI</option>
+          <option value="anthropic">Anthropic (Claude)</option>
+          <option value="openwebui">OpenWebUI (Local)</option>
+          <option value="google">Google (Gemini)</option>
+        </select>
+      </div>
+
+      <div class="setting-group" id="baseUrlGroup" hidden>
+        <label for="baseUrl">Server URL</label>
+        <input type="url" id="baseUrl" placeholder="http://localhost:5000" autocomplete="off" spellcheck="false" />
+        <span class="setting-help">OpenAI-compatible server root; requests go to /v1/chat/completions.</span>
+      </div>
+
+      <div class="setting-group">
+        <label for="apiKey">API Key</label>
+        <input type="password" id="apiKey" placeholder="Enter API key..." autocomplete="off" spellcheck="false" />
+      </div>
+
+      <div class="setting-group">
+        <label for="llmModel">Model</label>
+        <div class="model-row">
+          <select id="llmModel" class="setting-select"></select>
+          <button id="refreshModels" class="action-btn" title="Reload the provider's model list">Refresh</button>
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <label for="suggestionModel">Model for word suggestions</label>
+        <select id="suggestionModel" class="setting-select"></select>
+        <span class="setting-help">Suggestions are rare, so a stronger model is affordable here.</span>
+      </div>
+
+      <div class="field-pair">
+        <div class="setting-group">
+          <label for="dailyTokenLimit">Daily token limit (millions)</label>
+          <input type="number" id="dailyTokenLimit" placeholder="No limit" min="0" step="0.0001" />
+        </div>
+        <div class="setting-group">
+          <label for="monthlyTokenLimit">Monthly token limit (millions)</label>
+          <input type="number" id="monthlyTokenLimit" placeholder="No limit" min="0" step="0.0001" />
+        </div>
+      </div>
+      <span class="setting-help">Total tokens in millions (1.5 = 1.5M tokens). Leave empty for no limit.</span>
+    </div>
+  </details>
+
+  <details id="domainFilterDetails" class="card">
+    <summary>Domain Filtering</summary>
+    <div class="domain-settings">
+      <div class="setting-group">
+        <label for="domainMode">Filter mode</label>
+        <select id="domainMode" class="setting-select">
+          <option value="blacklist">Blacklist (block listed URLs)</option>
+          <option value="whitelist">Whitelist (only allow listed URLs)</option>
+        </select>
+      </div>
+
+      <div class="setting-group">
+        <label for="domainList">URL list</label>
+        <textarea id="domainList" class="setting-textarea" rows="4" placeholder="example.com&#10;*.example.org&#10;example.com/blog/*"></textarea>
+        <span class="setting-help pre-line">One URL pattern per line; * is a wildcard.&#10;example.com matches the whole domain, *.example.org all subdomains, example.com/blog/* all blog pages.</span>
+      </div>
+    </div>
+  </details>
+
+  <details id="tokenUsageDetails" class="card">
+    <summary>Token Usage</summary>
+    <div class="token-usage">
+      <div class="token-header">
+        <select id="timeRange" class="setting-select">
+          <option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option>
+          <option value="90">Last 90 days</option>
+        </select>
+        <div class="token-stats">
+          <span class="stat-item">Input <strong id="totalInput">0</strong></span>
+          <span class="stat-item">Output <strong id="totalOutput">0</strong></span>
+          <span id="dailyLimitIndicator" class="limit-indicator"></span>
+          <span id="monthlyLimitIndicator" class="limit-indicator"></span>
+        </div>
+      </div>
+      <div class="token-histogram"></div>
+      <div class="token-legend">
+        <span class="legend-item"><span class="legend-color input-color"></span>Input tokens</span>
+        <span class="legend-item"><span class="legend-color output-color"></span>Output tokens</span>
+      </div>
+    </div>
+  </details>
 
   <script src="popup.js" type="module"></script>
 </body>

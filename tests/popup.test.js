@@ -308,9 +308,9 @@ describe('Search Functions', () => {
 describe('DOM Functions', () => {
     describe('updateFormPlaceholders', () => {
         test.each([
-            ['ja', 'block', 'repeat(4, 1fr)'],
-            ['es', 'none', 'repeat(3, 1fr)'],
-        ])('configures form for %p', (lang, display, columns) => {
+            ['ja', false],
+            ['es', true],
+        ])('configures form for %p', (lang, hidden) => {
             document.body.innerHTML = `
                 <div class="add-word-form">
                     <input id="newTranslation" />
@@ -322,8 +322,7 @@ describe('DOM Functions', () => {
 
             updateFormPlaceholders(lang, newTranslation, newFurigana);
 
-            expect(newFurigana.style.display).toBe(display);
-            expect(document.querySelector('.add-word-form').style.gridTemplateColumns).toBe(columns);
+            expect(newFurigana.hidden).toBe(hidden);
         });
     });
 

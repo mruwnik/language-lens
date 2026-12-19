@@ -106,8 +106,8 @@ const updateHeader = (lang, data) => {
   header.replaceChildren(
     el("div", { textContent: "English" }),
     reading,
-    el("div", { textContent: isJapanese ? "Use Kanji" : "" }),
     el("div"),
+    el("div", { textContent: isJapanese ? "Kanji" : "" }),
     el("div"),
     el("div"),
   );
@@ -166,14 +166,14 @@ const wordRow = (lang, key, data, settings) => {
         textContent: data.useKanji ? "✓" : "✗",
       })
     : el("div");
-  const deleteBtn = el("button", { className: "delete-btn", textContent: "×" });
+  const deleteBtn = el("button", { className: "delete-btn", title: "Delete this word", textContent: "×" });
   // Retiring keeps the item and its history (and syncs); restoring brings it back.
   const retireBtn = el("button", {
     className: "retire-btn",
     title: data.retired ? "Show this word on pages again" : "Stop showing this word on pages",
     textContent: data.retired ? "restore" : "retire",
   });
-  const speakBtn = el("button", { className: "speak-btn", textContent: "🔊" });
+  const speakBtn = el("button", { className: "speak-btn", title: "Say it", textContent: "🔊" });
 
   kanjiToggle.addEventListener("click", async () => {
     await updateVocab(lang, { words: { [key]: { ...data, useKanji: !data.useKanji } } });
@@ -193,12 +193,12 @@ const wordRow = (lang, key, data, settings) => {
     speakWord(data.native || data.ruby, settings.voice));
 
   return el("div", { className: `word-item${data.retired ? " retired" : ""}` },
-    el("div", { title: key, textContent: key }),
-    el("div", { title: formatTooltip(data, lang) }, displayNode(data, settings)),
+    el("div", { className: "word-key", title: key, textContent: key }),
+    el("div", { className: "word-native", title: formatTooltip(data, lang) }, displayNode(data, settings)),
+    speakBtn,
     kanjiToggle,
     retireBtn,
     deleteBtn,
-    speakBtn,
   );
 };
 
@@ -233,10 +233,7 @@ export const updateFormPlaceholders = (lang, newTranslation, newFurigana) => {
   const isJapanese = lang === "ja";
   newTranslation.placeholder = "Translation";
   newFurigana.placeholder = "Furigana";
-  newFurigana.style.display = isJapanese ? "block" : "none";
-
-  const form = document.querySelector(".add-word-form");
-  form.style.gridTemplateColumns = isJapanese ? "repeat(4, 1fr)" : "repeat(3, 1fr)";
+  newFurigana.hidden = !isJapanese;
 };
 
 // ---- LLM settings ----
@@ -484,7 +481,8 @@ async function updateTokenHistogram(model, days = 7) {
     input: modelData.input[date] || 0,
     output: modelData.output[date] || 0,
   }));
-  const maxTokens = Math.max(0, ...usage.flatMap(({ input, output }) => [input, output]));
+  // The bars are stacked, so the tallest day's total fills the chart.
+  const maxTokens = Math.max(0, ...usage.map(({ input, output }) => input + output));
   const barHeight = (tokens) => (maxTokens ? `${(tokens / maxTokens) * 150}px` : "0");
 
   usage.forEach(({ date, input, output }) => {
