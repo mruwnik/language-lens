@@ -46,6 +46,9 @@ test('connect registers a public client, authorizes with PKCE and exchanges the 
     const p = authUrl.searchParams;
     expect(p.get('redirect_uri')).toBe(CHROME);
     expect(p.get('code_challenge_method')).toBe('S256');
+    // local-mcp forgets a registered client's scope, so any requested scope is refused
+    expect(p.has('scope')).toBe(false);
+    expect(registration).not.toHaveProperty('scope');
     const exchange = form(calls.find(c => c.url === META.token_endpoint));
     expect(exchange).toMatchObject({ grant_type: 'authorization_code', code: 'C', redirect_uri: CHROME, client_id: 'cid' });
     expect(p.get('code_challenge')).toBe(createHash('sha256').update(exchange.code_verifier).digest('base64url'));

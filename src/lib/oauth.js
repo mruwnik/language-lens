@@ -2,7 +2,6 @@
 // injected `launch` (identity.launchWebAuthFlow), code exchange and refresh.
 // Ported from checker's extension/lib/oauth.js.
 
-const SCOPE = 'read write';
 const TIMEOUT_MS = 30000;
 
 /** Carries the HTTP status and OAuth `error`, so callers can tell a revoked login from a network fault. */
@@ -76,7 +75,6 @@ export const connect = async (baseUrl, { extRedirect, launch }) => {
             grant_types: ['authorization_code', 'refresh_token'],
             response_types: ['code'],
             token_endpoint_auth_method: 'none',
-            scope: SCOPE,
         }),
     });
 
@@ -90,7 +88,6 @@ export const connect = async (baseUrl, { extRedirect, launch }) => {
         code_challenge: await sha256(verifier),
         code_challenge_method: 'S256',
         state,
-        scope: SCOPE,
     }).toString();
 
     const back = new URL(await launch(authUrl.toString())).searchParams;
