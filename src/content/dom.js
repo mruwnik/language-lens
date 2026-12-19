@@ -20,15 +20,21 @@ const skipElement = el =>
     || (el.hasAttribute('contenteditable') && el.getAttribute('contenteditable') !== 'false');
 
 const isElement = n => n?.nodeType === Node.ELEMENT_NODE;
-const ownText = el => [...el.childNodes]
-    .filter(n => n.nodeType === Node.TEXT_NODE && !processed.has(n) && n.nodeValue.trim());
+// display: contents elements have no box, so the observer never reports them: their text
+// belongs to the nearest ancestor with one.
+const boxless = el => getComputedStyle(el).display === 'contents';
+const ownText = el => [...el.childNodes].flatMap(n => {
+    if (n.nodeType === Node.TEXT_NODE) return !processed.has(n) && n.nodeValue.trim() ? [n] : [];
+    return isElement(n) && !skipElement(n) && boxless(n) ? ownText(n) : [];
+});
 
 /**
  * Elements under root with unprocessed text of their own, to be watched until they are in
  * view, plus undisplayed elements, watched until they are shown.
  */
 export const textHolders = root => {
-    const start = root?.nodeType === Node.TEXT_NODE ? root.parentElement : root;
+    let start = root?.nodeType === Node.TEXT_NODE ? root.parentElement : root;
+    while (isElement(start) && start.parentElement && boxless(start)) start = start.parentElement;
     // Roots can be nodes added later deep inside editors or code blocks.
     for (let el = start; el; el = el.parentElement) {
         if (!isElement(el) || skipElement(el)) return [];
@@ -43,7 +49,7 @@ export const textHolders = root => {
         }
         // Hidden-but-laid-out elements would look in view while showing nothing.
         if (style.visibility === 'hidden') return;
-        if (ownText(el).length) holders.push(el);
+        if (style.display !== 'contents' && ownText(el).length) holders.push(el);
         [...el.children].forEach(walk);
     };
     if (start) walk(start);
