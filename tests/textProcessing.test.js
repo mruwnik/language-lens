@@ -1,5 +1,5 @@
 import { splitSentences, buildMatcher } from '../src/lib/textProcessing.js';
-import { japaneseDictionary } from '../src/lib/defaultDictionaries.js';
+import { japaneseDictionary, defaultDictionaries } from '../src/lib/defaultDictionaries.js';
 
 describe('splitSentences', () => {
     test('returns trimmed sentences with offsets into the original text', () => {
@@ -45,6 +45,13 @@ describe('buildMatcher', () => {
         expect(keysIn(buildMatcher(['cat']), "the cat's toy")).toEqual([['cat', 'cat']]);
         expect(keysIn(buildMatcher(['I', 'you', 'cat']), "I'm sure you’re right about the cat's toy"))
             .toEqual([['cat', 'cat']]);
+    });
+
+    test('default dictionaries leave out words whose usual English sense isn\'t the translation', () => {
+        // "no one", "one of", "the day when", "the man who", "what you need"
+        const misleading = ['no', 'one', 'when', 'where', 'who', 'what'];
+        Object.values(defaultDictionaries).forEach(({ words }) =>
+            misleading.forEach(word => expect(Object.keys(words)).not.toContain(word)));
     });
 
     test('closed-class and short words are not inflected', () => {

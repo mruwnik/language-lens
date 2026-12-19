@@ -32,7 +32,6 @@ export const japaneseDictionary = {
         "evening": { native: "夜", ruby: "よる" },
 
         // Numbers
-        "one": { native: "一", ruby: "いち" },
         "two": { native: "二", ruby: "に" },
         "three": { native: "三", ruby: "さん" },
         "four": { native: "四", ruby: "よん" },
@@ -49,10 +48,6 @@ export const japaneseDictionary = {
         "old": { native: "古い", ruby: "ふるい" },
 
         // Question words
-        "what": { native: "何", ruby: "なに" },
-        "when": { native: "いつ" },
-        "where": { native: "どこ" },
-        "who": { native: "誰", ruby: "だれ" },
         "why": { native: "なぜ" },
         "how": { native: "どう" },
 
@@ -75,7 +70,6 @@ export const japaneseDictionary = {
         "please": { native: "お願い", ruby: "おねがい" },
         "sorry": { native: "ごめんなさい" },
         "yes": { native: "はい" },
-        "no": { native: "いいえ" }
     },
     settings: {
         voice: "ja-JP",
@@ -115,7 +109,6 @@ export const chineseDictionary = {
         "evening": { native: "晚上" },
 
         // Numbers
-        "one": { native: "一" },
         "two": { native: "二" },
         "three": { native: "三" },
         "four": { native: "四" },
@@ -128,7 +121,6 @@ export const chineseDictionary = {
         "please": { native: "请" },
         "sorry": { native: "对不起" },
         "yes": { native: "是" },
-        "no": { native: "不" }
     },
     settings: {
         voice: "zh-CN"  // BCP 47 language tag for speech synthesis
@@ -164,7 +156,6 @@ export const koreanDictionary = {
         "please": { native: "주세요" },
         "sorry": { native: "죄송합니다" },
         "yes": { native: "네" },
-        "no": { native: "아니요" }
     },
     settings: {
         voice: "ko-KR"
@@ -346,7 +337,6 @@ export const latinDictionary = {
         "please": { native: "quaeso" },
         "thank you": { native: "gratias" },
         "yes": { native: "ita" },
-        "no": { native: "non" }
     },
     settings: {
         voice: "la"  // ISO 639-1 code for Latin
