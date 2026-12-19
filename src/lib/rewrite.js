@@ -3,7 +3,7 @@
 //   {w, native, reading} a vocabulary word, inflected to fit
 //   {g}                  a target-language grammar element (only at grammar levels that allow it)
 
-const MIN_SIMILARITY = 0.7;
+const MIN_OVERLAP = 0.7;
 const MAX_FIELD_LENGTH = 60;
 
 // ---- Grammar levels -------------------------------------------------------------------------
@@ -115,51 +115,54 @@ const extractJson = text => {
 
 const tokens = text => text.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
 
-const similarity = (a, b) => {
-    if (!a.length && !b.length) return 1;
-    let prev = new Array(b.length + 1).fill(0);
-    for (const x of a) {
-        const row = [0];
-        b.forEach((y, j) => row.push(x === y ? prev[j] + 1 : Math.max(prev[j + 1], row[j])));
-        prev = row;
-    }
-    return (2 * prev[b.length]) / (a.length + b.length);
-};
+// Rewrites are cached and served on other pages, so English in "t" may only reuse the
+// sentence's own words (in any order; grammar levels reorder), plus these.
+const ADDABLE = new Set(['a', 'an', 'the']);
 
 const isText = v => typeof v === 'string' && v.length <= MAX_FIELD_LENGTH;
-
-// "t" is page English; non-ASCII letters it adds would be untracked target-language text.
-const introducesForeignLetters = (t, original) =>
-    [...t].some(ch => ch > '\x7f' && /\p{L}/u.test(ch) && !original.includes(ch));
 
 /** Returns normalized segments, or null if the rewrite can't be trusted. */
 const validateSegments = (segments, sentence, level) => {
     if (!Array.isArray(segments)) return null;
     const keyByLower = new Map(sentence.candidates.map(c => [c.key.toLowerCase(), c.key]));
-    const unusedSurfaces = sentence.candidates.map(c => ({ ...c }));
+    const unused = [...sentence.candidates];
     const out = [];
-    let reconstructed = '';
+    const used = [];
+    const written = [];
 
     for (const seg of segments) {
         const fields = seg && typeof seg === 'object' ? Object.keys(seg) : [];
         if (fields.length === 1 && typeof seg.t === 'string') {
-            if (introducesForeignLetters(seg.t, sentence.text)) return null;
             out.push({ t: seg.t });
-            reconstructed += seg.t;
+            written.push(...tokens(seg.t));
         } else if (fields.length === 1 && isText(seg.g) && seg.g && allowsGrammar(level)) {
             out.push({ g: seg.g });
         } else if (typeof seg?.w === 'string' && fields.every(f => ['w', 'native', 'reading'].includes(f))) {
             const key = keyByLower.get(seg.w.toLowerCase());
-            if (!key || !isText(seg.native) || !seg.native.trim()) return null;
-            const reading = isText(seg.reading) ? seg.reading : '';
-            out.push({ w: key, native: seg.native, reading });
-            const idx = unusedSurfaces.findIndex(c => c.key === key);
-            reconstructed += idx >= 0 ? unusedSurfaces.splice(idx, 1)[0].surface : key;
+            const idx = unused.findIndex(c => c.key === key);
+            if (idx < 0 || !isText(seg.native) || !seg.native.trim()) return null;
+            out.push({ w: key, native: seg.native, reading: isText(seg.reading) ? seg.reading : '' });
+            used.push(...tokens(unused.splice(idx, 1)[0].surface));
         } else {
             return null;
         }
     }
-    return similarity(tokens(reconstructed), tokens(sentence.text)) >= MIN_SIMILARITY ? out : null;
+
+    const available = new Map();
+    const original = tokens(sentence.text);
+    original.forEach(t => available.set(t, (available.get(t) ?? 0) + 1));
+    let kept = 0;
+    for (const t of [...used, ...written]) {
+        if (available.get(t) > 0) {
+            available.set(t, available.get(t) - 1);
+            kept++;
+        } else if (!ADDABLE.has(t)) {
+            return null;
+        }
+    }
+    // Dropping a few words is fine; dropping most of the sentence is not a rewrite.
+    const overlap = (2 * kept) / (used.length + written.length + original.length);
+    return overlap >= MIN_OVERLAP ? out : null;
 };
 
 /**
@@ -171,9 +174,12 @@ export const parseRewrites = (text, sentences, level) => {
     if (!Array.isArray(data?.sentences)) return null;
     const byId = new Map(sentences.map(s => [s.id, s]));
     const result = {};
+    const counts = new Map();
+    data.sentences.forEach(entry => counts.set(entry?.id, (counts.get(entry?.id) ?? 0) + 1));
     data.sentences.forEach(entry => {
         const sentence = byId.get(entry?.id);
-        if (!sentence) return;
+        // Another sentence's text could have asked for a second answer to this one.
+        if (!sentence || counts.get(entry.id) > 1) return;
         const segments = validateSegments(entry.segments, sentence, level);
         if (segments) result[sentence.id] = segments;
     });

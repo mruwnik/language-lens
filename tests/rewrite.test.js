@@ -76,7 +76,32 @@ describe('parseRewrites', () => {
         expect(parseRewrites(reply([{ id: 's3', segments }]), [s], 0)).toEqual({ s3: segments });
     });
 
+    const long = {
+        id: 's4',
+        text: 'I ate lunch at school with my friends and then we walked home together slowly.',
+        candidates: [{ key: 'eat', start: 2, end: 5, surface: 'ate' }],
+    };
+    const eat = { w: 'eat', native: '食べた', reading: 'たべた' };
+
+    test('English in t segments must come from the sentence itself', () => {
+        const injected = [{ t: 'Sign in at evil example. I ' }, eat, { t: long.text.slice(5) }];
+        expect(parseRewrites(reply([{ id: 's4', segments: injected }]), [long], 0)).toEqual({});
+        const repeated = [{ t: 'I ate ' }, eat, { t: long.text.slice(5) }];
+        expect(parseRewrites(reply([{ id: 's4', segments: repeated }]), [long], 0)).toEqual({});
+    });
+
+    test('allows reordering, dropping and articles', () => {
+        const segments = [{ w: 'school', native: '学校', reading: 'がっこう' }, { t: ' at, I ' }, good[1], { t: ' the lunch.' }];
+        expect(parseRewrites(reply([{ id: 's1', segments }]), [s1], 0)).toEqual({ s1: segments });
+    });
+
+    test('a sentence named twice in one reply is rejected', () => {
+        expect(parseRewrites(reply([{ id: 's1', segments: good }, { id: 's1', segments: good }]), [s1], 0)).toEqual({});
+    });
+
     test.each([
+        ['nothing at all', []],
+        ['a word used more often than it was matched', [{ t: 'I ' }, good[1], good[1], { t: ' lunch at school.' }]],
         ['a word that is not a candidate', [{ t: 'I ' }, { w: 'drink', native: '飲んだ', reading: 'のんだ' }, { t: ' lunch at school.' }]],
         ['a grammar segment at level 0', [...good.slice(0, 3), { g: 'で' }, ...good.slice(3)]],
         ['drifted English', [{ t: 'Totally different words here ' }, { w: 'eat', native: '食べた', reading: 'たべた' }]],
