@@ -8,7 +8,7 @@
 import { isKanji } from './textProcessing.js';
 
 // Part of every cache key: bump it when the prompt or validator changes what a rewrite means.
-export const PROMPT_VERSION = 5;
+export const PROMPT_VERSION = 8;
 
 const MIN_OVERLAP = 0.7;
 const MAX_FIELD_LENGTH = 60;
@@ -71,9 +71,9 @@ export const EXAMPLES = [
     },
     {
         vocab: { time },
-        text: 'We spent a lot of time there and went back three times.',
+        text: 'We spent a lot of time there and went back many times.',
         candidates: text => [at(text, 'time', 'time'), at(text, 'times', 'time')],
-        segments: [{ t: 'We spent a lot of ' }, { w: 'time', item: '時間 (じかん)', native: '時間', reading: 'じかん' }, { t: ' there and went back ' }, { w: 'time', item: '回 (かい)', native: '三回', reading: 'さんかい' }, { t: '.' }],
+        segments: [{ t: 'We spent a lot of ' }, { w: 'time', item: '時間 (じかん)', native: '時間', reading: 'じかん' }, { t: ' there and went back ' }, { w: 'time', item: '回 (かい)', native: '回', reading: 'かい' }, { t: '.' }],
         note: '(Two senses of one key: duration, then a counted occurrence.)',
     },
     {
@@ -115,7 +115,7 @@ In each sentence, a simple matcher has marked candidates as {index:text|key}, wh
 
 Rewrite each sentence as a list of segments:
 - {"t": "..."}: English text from the sentence.
-- {"w": "key", "item": "word (reading)", "native": "...", "reading": "..."}: a vocabulary word. "w" must be the key of one of that sentence's candidates. "item" is the word you picked, copied with its reading exactly as listed, e.g. "回 (かい)". "native" is that word inflected to fit the sentence (past, progressive, negative, or the te-form where the clause needs it), with no particle attached (学校, not 学校に); "reading" is its reading (kana for Japanese; an empty string if the language has no separate reading).
+- {"w": "key", "item": "word (reading)", "native": "...", "reading": "..."}: a vocabulary word. "w" must be the key of one of that sentence's candidates. "item" is the word you picked, copied with its reading exactly as listed, e.g. "回 (かい)". "native" is that word inflected to fit the sentence (past, progressive, negative, or the te-form where the clause needs it), with no particle or English ending attached (学校, not 学校に; 文字, not 文字s); "reading" is its reading (kana for Japanese; an empty string if the language has no separate reading).
 - {"g": "..."}: a target-language grammar element such as a particle.
 
 Replace a candidate when its meaning here is the word's meaning. Keep it in English when:
@@ -130,7 +130,7 @@ Copy numbers, punctuation and spacing exactly as written.
 
 ${GRAMMAR_LEVELS[effectiveGrammarLevel(level)].rules}
 
-Examples (Japanese):
+Examples (Japanese; their words are for the examples only):
 ${exampleText}
 
 Answer with JSON only, covering every sentence id: {"sentences": [{"id": "s1", "segments": [...]}]}`;
@@ -187,7 +187,7 @@ const tokens = text => text.toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N
 // Rewrites are cached and served on other pages, so English in "t" may only reuse the
 // sentence's own words, plus these.
 const ADDABLE = new Set(['a', 'an', 'the']);
-const NEGATORS = new Set(['not', 'never', 'cannot']);
+const NEGATORS = new Set(['not', 'never', 'cannot', 'no', 'nobody', 'nothing', 'none', 'neither', 'nor', 'nowhere']);
 const isNegator = t => NEGATORS.has(t) || t.endsWith("n't");
 const COMPARATIVES = new Set(['than', 'more', 'less']);
 const numbers = text => text.normalize('NFKC').match(/\d+(?:[.,]\d+)*/g) ?? [];
@@ -245,6 +245,8 @@ const isInflectionOf = ({ native, reading }, entry, lang) => {
 
 // Grammar a form carries that the word itself doesn't (少ない is not a negation).
 const NEGATIVE = { ja: /な(い|かっ|く|けれ|きゃ)|ず|ぬ|ません/ };
+// "Must" is built from negations (選ばなければならない) but isn't one.
+const OBLIGATION = { ja: /な(ければ|くては|くちゃ|きゃ)(ならない|いけない|だめ)?/g };
 const COMPARATIVE = { ja: /より/ };
 const adds = (pattern, form, base) => Boolean(pattern?.test(form) && !pattern.test(base));
 
@@ -329,7 +331,7 @@ const validateSegments = (segments, sentence, level, vocab, lang) => {
             if (!isInflectionOf({ native, reading }, entry, lang)) {
                 reject(`"${seg.native}" (${seg.reading}) is not a form of ${label(entry)}`);
             }
-            if (adds(NEGATIVE[lang], native, entry.native)) negatedForms++;
+            if (adds(NEGATIVE[lang], OBLIGATION[lang] ? native.replace(OBLIGATION[lang], '') : native, entry.native)) negatedForms++;
             if (adds(COMPARATIVE[lang], native, entry.native)) comparedForms++;
             out.push({ w: key, item: entry.item, native, reading });
             emitted.push(...tokens(unused.splice(idx, 1)[0].surface).map(t => ({ t, written: false })));

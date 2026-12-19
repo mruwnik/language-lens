@@ -74,6 +74,8 @@ describe('prompt', () => {
         expect(prompt).not.toMatch(/not 食べて/);
         expect(prompt).toMatch(/te-form where the clause needs it/);
         expect(prompt).toMatch(/履く/);
+        expect(prompt).toMatch(/文字s/);
+        expect(prompt).toMatch(/Examples \(Japanese; their words are for the examples only\)/);
     });
 
     test('level 0 forbids grammar segments; unknown levels fall back to 0', () => {
@@ -205,6 +207,9 @@ describe('parseRewrites', () => {
             ["negation said twice (don't 知らない)", sentence("I don't know.", ['know', 'know']), [{ t: "I don't " }, { w: 'know', item: '知る', native: '知らない', reading: 'しらない' }, { t: '.' }], know, false],
             ["negation said twice (doesn't 食べない)", sentence("She doesn't eat meat.", ['eat', 'eat']), [{ t: "She doesn't " }, { w: 'eat', item: '食べる', native: '食べない', reading: 'たべない' }, { t: ' meat.' }], eats, false],
             ['a negative form with no negation to move', sentence('She eats meat.', ['eats', 'eat']), [{ t: 'She ' }, { w: 'eat', item: '食べる', native: '食べない', reading: 'たべない' }, { t: ' meat.' }], eats, false],
+            ['a dropped "no" (I have no money → I have お金)', sentence('I have no money.', ['money', 'money']), [{ t: 'I have ' }, { w: 'money', item: 'お金', native: 'お金', reading: 'おかね' }, { t: '.' }], { money: [word('お金', 'おかね')] }, false],
+            ['"nobody" moved into the form', sentence('Nobody reads it.', ['reads', 'read']), [{ w: 'read', item: '読む', native: '読まない', reading: 'よまない' }, { t: ' it.' }], { read: [word('読む', 'よむ')] }, true],
+            ['an obligation form, which is not a negation', sentence('We have to choose between two bad options.', ['choose', 'choose']), [{ t: 'We ' }, { w: 'choose', item: '選ぶ', native: '選ばなければならない', reading: 'えらばなければならない' }, { t: ' between two bad options.' }], { choose: [word('選ぶ', 'えらぶ')] }, true],
             ['a word that is negative-looking itself', sentence('Few cats.', ['Few', 'few']), [{ w: 'few', item: '少ない', native: '少ない', reading: 'すくない' }, { t: ' cats.' }], { few: [word('少ない', 'すくない')] }, true],
             ['comparison said twice (より重要 than)', sentence('Speed is more important than proximity.', ['important', 'important']), [{ t: 'Speed is ' }, { w: 'important', item: '重要', native: 'より重要', reading: 'よりじゅうよう' }, { t: ' than proximity.' }], important, false],
             ['comparison said twice (a より良い term than)', sentence('It is a better term than that.', ['better', 'good']), [{ t: 'It is a ' }, { w: 'good', item: '良い', native: 'より良い', reading: 'よりよい' }, { t: ' term than that.' }], good_, false],

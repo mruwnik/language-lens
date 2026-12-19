@@ -28,7 +28,9 @@ export const rewriteKey = (text, candidates, grammarLevel, vocab = {}, lang, mod
         .map(c => {
             const options = (Object.hasOwn(vocab, c.key) ? vocab[c.key] : [])
                 .filter(o => !c.items || c.items.includes(o.item))
-                .map(o => [o.item, o.native, o.ruby ?? '', o.gloss ?? ''].join('/'));
+                .map(o => [o.item, o.native, o.ruby ?? '', o.gloss ?? ''].join('/'))
+                // Ranks change with every review; what the model is offered doesn't.
+                .sort();
             return `${c.key.toLowerCase()}@${c.start}=${options.join('|')}`;
         })
         .sort()

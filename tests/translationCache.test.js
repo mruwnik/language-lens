@@ -30,6 +30,12 @@ describe('rewriteKey', () => {
         expect(a).toContain(String(PROMPT_VERSION));
     });
 
+    test('the order the words are ranked in does not change it', () => {
+        const a = [{ item: '時間', native: '時間' }, { item: '回', native: '回' }];
+        const ranked = list => candidates.map(c => (c.key === 'cat' ? { ...c, key: 'time', items: list.map(o => o.item) } : c));
+        expect(rewriteKey('I have one cat.', ranked(a), 0, { time: a })).toBe(rewriteKey('I have one cat.', ranked([...a].reverse()), 0, { time: [...a].reverse() }));
+    });
+
     test('a second word for a key, or one blocked in the sentence, changes it', () => {
         const one = { cat: [{ item: '猫', native: '猫' }] };
         const two = { cat: [...one.cat, { item: 'ネコ', native: 'ネコ' }] };
