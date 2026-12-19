@@ -109,6 +109,15 @@ describe('parseRewrites', () => {
         expect(parseRewrites(reply([{ id: 's1', segments }]), [s1], 0, vocab)).toEqual(accepted ? { s1: segments } : {});
     });
 
+    test.each([
+        ['a counter before the word', 'Many months ahead.', 'month', 5, 'months', { native: '月', ruby: 'つき' }, 'ヶ月', 'かげつ'],
+        ['a modifier folded into the word', 'A less busy week.', 'busy', 7, 'busy', { native: '忙しい', ruby: 'いそがしい' }, 'あまり忙しくない', 'あまりいそがしくない'],
+    ])('accepts %s', (_, text, key, start, surface, entry, native, reading) => {
+        const s = { id: 's9', text, candidates: [{ key, start, end: start + surface.length, surface }] };
+        const segments = [{ t: text.slice(0, start) }, { w: key, native, reading }, { t: text.slice(start + surface.length) }];
+        expect(parseRewrites(reply([{ id: 's9', segments }]), [s], 0, { [key]: entry }, 'ja')).toEqual({ s9: segments });
+    });
+
     test('inflections that change endings pass in other languages; casing and accents are ignored', () => {
         const s = { id: 's5', text: 'We eat.', candidates: [{ key: 'eat', start: 3, end: 6, surface: 'eat' }] };
         const es = { eat: { native: 'comer' } };

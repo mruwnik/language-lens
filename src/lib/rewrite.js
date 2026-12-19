@@ -121,21 +121,20 @@ const ADDABLE = new Set(['a', 'an', 'the']);
 
 const isText = v => typeof v === 'string' && v.length <= MAX_FIELD_LENGTH;
 
-// "native" and "reading" are free LLM text that gets cached, so they must stay an inflection
-// of the entry: not much longer, and (for native) sharing the first half of its letters.
-// Inflection changes endings in most languages; irregular stems fall back to local replacement.
-const MAX_EXTRA_CHARS = 6;
-const letters = s => [...s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()];
+// "native" and "reading" are free LLM text that gets cached, so they must stay a form of the
+// entry: not much longer, and (for native) containing the first half of its letters. The
+// stem may sit anywhere: counters and folded modifiers come before it (ヶ月, あまり忙しくない).
+// Irregular stems fall back to local replacement.
+const MAX_EXTRA_CHARS = 8;
+const letters = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const notMuchLonger = (form, base) => [...form].length <= [...base].length + MAX_EXTRA_CHARS;
-const sharesStem = (form, base) => {
-    const [f, b] = [letters(form), letters(base)];
-    let shared = 0;
-    while (shared < b.length && f[shared] === b[shared]) shared++;
-    return shared >= Math.max(1, Math.ceil(b.length / 2));
+const containsStem = (form, base) => {
+    const b = [...letters(base)];
+    return letters(form).includes(b.slice(0, Math.max(1, Math.ceil(b.length / 2))).join(''));
 };
 const isInflectionOf = (seg, entry) =>
     typeof entry?.native === 'string' && entry.native
-    && notMuchLonger(seg.native, entry.native) && sharesStem(seg.native, entry.native)
+    && notMuchLonger(seg.native, entry.native) && containsStem(seg.native, entry.native)
     && (!seg.reading || notMuchLonger(seg.reading, entry.ruby || entry.native));
 
 // Grammar particles a model tends to glue onto a word ("私は") when it may not use "g"
