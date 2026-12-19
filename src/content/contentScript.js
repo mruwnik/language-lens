@@ -1,10 +1,10 @@
 import '../lib/browser.js';
 import { TOOLTIP_STYLES } from './styles.js';
 import { buildMatcher } from '../lib/textProcessing.js';
-import { loadVocab, onVocabChanged, recordEvents, eligibleKeys } from '../lib/vocab.js';
+import { loadVocab, onVocabChanged, recordEvents, eligibleKeys, flushEvents } from '../lib/vocab.js';
 import { speakWord } from '../lib/wordDisplay.js';
 import { shouldProcessDomain } from '../lib/settings.js';
-import { textHolders, takeText, releaseText, renderNode, restoreOriginals, resetProcessed } from './dom.js';
+import { textHolders, takeText, releaseText, renderNode, restoreOriginals, resetProcessed, endHover } from './dom.js';
 import { planNodes, piecesFor } from './pipeline.js';
 import { createSeenTracker } from './seen.js';
 
@@ -23,11 +23,10 @@ const renderContext = () => ({
     words: vocab.words,
     settings: vocab.settings,
     onWord: el => seen.watch(el),
-    onHover: key => recordEvents(vocab.lang, [{ key, event: 'hovered' }]),
-    onSpeak: (key, text) => {
-        speakWord(text, vocab.lang);
-        recordEvents(vocab.lang, [{ key, event: 'spoken' }]);
-    },
+    onAsk: key => recordEvents(vocab.lang, [{ key, event: 'asked' }]),
+    onKnew: key => recordEvents(vocab.lang, [{ key, event: 'good' }]),
+    onWrong: (key, original) => recordEvents(vocab.lang, [{ key, event: 'wrong', note: `wrong word for "${original}"` }]),
+    onSpeak: (key, text) => speakWord(text, vocab.lang),
 });
 
 // Text is requested once it has been within a viewport of the visible area for a moment, so
@@ -219,6 +218,10 @@ const initialize = async () => {
     }
     reprocessAll(await loadVocab());
     onVocabChanged(reprocessAll);
+    window.addEventListener('pagehide', () => {
+        endHover();
+        flushEvents();
+    });
 
     // Collecting is costly, so added nodes are gathered for a while; not debounced, since
     // pages that never stop changing would starve it.

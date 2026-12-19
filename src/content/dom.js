@@ -86,6 +86,33 @@ const speakerIcon = () => {
     return svg;
 };
 
+// Reading the tooltip takes this long; a brush past with the mouse isn't asking.
+export const ASK_HOVER_MS = 400;
+
+// The word under the mouse: {key, since, answered, ctx}.
+let hovering = null;
+
+/** Ends the current hover: held long enough and not answered in the tooltip, it was asking. */
+export const endHover = () => {
+    const h = hovering;
+    hovering = null;
+    if (h && !h.answered && Date.now() - h.since >= ASK_HOVER_MS) h.ctx.onAsk(h.key);
+};
+
+const answerButton = (className, label, title, onClick) => {
+    const button = el('button', `language-lens-answer ${className}`, label);
+    button.type = 'button';
+    button.title = title;
+    button.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (hovering) hovering.answered = true;
+        button.parentNode.querySelectorAll('button').forEach(b => { b.disabled = true; });
+        onClick();
+    });
+    return button;
+};
+
 const tooltip = (original, entry, spoken, key, ctx) => {
     const tip = el('span', 'language-lens-tooltip');
     tip.appendChild(el('span', 'language-lens-tooltip-original', original));
@@ -102,6 +129,10 @@ const tooltip = (original, entry, spoken, key, ctx) => {
     });
     item.appendChild(speak);
     tip.appendChild(item);
+    const answers = el('span', 'language-lens-answers');
+    answers.appendChild(answerButton('language-lens-knew', 'knew it', 'I knew this word', () => ctx.onKnew(key)));
+    answers.appendChild(answerButton('language-lens-wrong', 'wrong word', 'This is the wrong word here', () => ctx.onWrong(key, original)));
+    tip.appendChild(answers);
     return tip;
 };
 
@@ -114,7 +145,13 @@ const wordElement = (key, original, form, ctx) => {
     span.dataset.key = key;
     span.appendChild(displayElement(getDisplayParts(shown, ctx.settings)));
     span.appendChild(tooltip(original, entry, form.native, key, ctx));
-    span.addEventListener('mouseenter', () => ctx.onHover(key));
+    span.addEventListener('mouseenter', () => {
+        endHover();
+        hovering = { key, since: Date.now(), answered: false, ctx };
+    });
+    span.addEventListener('mouseleave', () => {
+        if (hovering?.key === key) endHover();
+    });
     ctx.onWord(span, key);
     return span;
 };
@@ -137,7 +174,7 @@ const appendSegments = (container, piece, ctx) => {
 /**
  * Replaces a text node with a container holding the original text and replacement pieces
  * ({start, end, segments, candidates} or {start, end, word: {key, surface}}).
- * ctx: {words, settings, onWord(el, key), onHover(key), onSpeak(key, text)}
+ * ctx: {words, settings, onWord(el, key), onAsk(key), onKnew(key), onWrong(key, original), onSpeak(key, text)}
  */
 export const renderNode = (node, pieces, ctx) => {
     const text = node.nodeValue;

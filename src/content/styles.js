@@ -89,4 +89,26 @@ export const TOOLTIP_STYLES = `
 .language-lens-speak-icon:hover {
     color: #007bff;
 }
-`; 
+.language-lens-answers {
+    display: flex;
+    gap: 6px;
+    margin-top: 8px;
+}
+.language-lens-answer {
+    font: inherit;
+    font-size: 12px;
+    padding: 2px 8px;
+    border: 1px solid #ccc;
+    border-radius: 3px;
+    background: #f7f7f7;
+    color: #333;
+    cursor: pointer;
+}
+.language-lens-answer:hover:not(:disabled) {
+    background: #e8f0fe;
+}
+.language-lens-answer:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+`;

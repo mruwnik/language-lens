@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals';
-import { textHolders, takeText, releaseText, renderNode, restoreOriginals, resetProcessed } from '../src/content/dom.js';
+import { textHolders, takeText, releaseText, renderNode, restoreOriginals, resetProcessed, endHover } from '../src/content/dom.js';
 import { planNodes, piecesFor } from '../src/content/pipeline.js';
 import { createSeenTracker } from '../src/content/seen.js';
 import { buildMatcher } from '../src/lib/textProcessing.js';
@@ -15,7 +15,9 @@ const ctx = (overrides = {}) => ({
     words,
     settings: {},
     onWord: jest.fn(),
-    onHover: jest.fn(),
+    onAsk: jest.fn(),
+    onKnew: jest.fn(),
+    onWrong: jest.fn(),
     onSpeak: jest.fn(),
     ...overrides,
 });
@@ -196,14 +198,61 @@ describe('DOM bookkeeping', () => {
         expect(document.querySelector('p').innerHTML).toBe('I eat fish.');
     });
 
-    test('hover and speak call back with the key', () => {
-        document.body.innerHTML = '<p>I eat.</p>';
-        const c = ctx();
-        renderNode(document.querySelector('p').firstChild, [{ start: 2, end: 5, word: { key: 'eat', surface: 'eat' } }], c);
-        document.querySelector('.language-lens-word').dispatchEvent(new window.MouseEvent('mouseenter'));
-        document.querySelector('.language-lens-speak-icon').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-        expect(c.onHover).toHaveBeenCalledWith('eat');
-        expect(c.onSpeak).toHaveBeenCalledWith('eat', '食べる');
+    describe('hovering', () => {
+        let c;
+        let word;
+        const enter = () => word.dispatchEvent(new window.MouseEvent('mouseenter'));
+        const leave = () => word.dispatchEvent(new window.MouseEvent('mouseleave'));
+        const click = cls => word.querySelector(cls).dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        beforeEach(() => {
+            jest.useFakeTimers();
+            document.body.innerHTML = '<p>I eat.</p>';
+            c = ctx();
+            renderNode(document.querySelector('p').firstChild, [{ start: 2, end: 5, word: { key: 'eat', surface: 'eat' } }], c);
+            word = document.querySelector('.language-lens-word');
+        });
+        afterEach(() => jest.useRealTimers());
+
+        test('a hover held long enough is asking, counted when it ends', () => {
+            enter();
+            jest.advanceTimersByTime(399);
+            leave();
+            expect(c.onAsk).not.toHaveBeenCalled();
+            enter();
+            jest.advanceTimersByTime(400);
+            expect(c.onAsk).not.toHaveBeenCalled();
+            leave();
+            expect(c.onAsk).toHaveBeenCalledWith('eat');
+        });
+
+        test('answering in the tooltip replaces asking; speaking records nothing', () => {
+            enter();
+            jest.advanceTimersByTime(2000);
+            click('.language-lens-speak-icon');
+            expect(c.onSpeak).toHaveBeenCalledWith('eat', '食べる');
+            click('.language-lens-knew');
+            leave();
+            expect(c.onKnew).toHaveBeenCalledWith('eat');
+            expect(c.onAsk).not.toHaveBeenCalled();
+            expect(word.querySelector('.language-lens-knew').disabled).toBe(true);
+        });
+
+        test('wrong word reports the English it replaced', () => {
+            enter();
+            jest.advanceTimersByTime(1000);
+            click('.language-lens-wrong');
+            leave();
+            expect(c.onWrong).toHaveBeenCalledWith('eat', 'eat');
+            expect(c.onAsk).not.toHaveBeenCalled();
+        });
+
+        test('a hover still held when the page goes away counts', () => {
+            enter();
+            jest.advanceTimersByTime(500);
+            endHover();
+            leave();
+            expect(c.onAsk).toHaveBeenCalledTimes(1);
+        });
     });
 });
 
