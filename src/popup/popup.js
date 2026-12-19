@@ -226,6 +226,15 @@ export const updateFormPlaceholders = (lang, newTranslation, newFurigana) => {
 
 // ---- LLM settings ----
 
+export const renderLlmStatus = (status) => {
+  const box = document.getElementById("llmStatus");
+  if (!box) return;
+  box.hidden = !status?.error;
+  box.textContent = status?.error
+    ? `LLM unavailable: ${status.error} — using simple replacement (${new Date(status.at).toLocaleString()})`
+    : "";
+};
+
 const fillSelect = (select, options, value) => {
   select.replaceChildren(...options.map(([optionValue, label]) =>
     el("option", { value: optionValue, textContent: label })));
@@ -765,6 +774,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   switchLanguage(currentLang);
+
+  browser.storage.local.get("llmStatus").then(({ llmStatus }) => renderLlmStatus(llmStatus));
+  browser.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.llmStatus) renderLlmStatus(changes.llmStatus.newValue);
+  });
 
   // Not awaited: the word list must not wait on a slow models endpoint.
   const showUsage = (model) => updateTokenHistogram(model, parseInt(elements.timeRange.value) || 7);

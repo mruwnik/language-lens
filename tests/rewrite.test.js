@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals';
 import {
     buildRewritePrompt,
     rewriteSystemPrompt,
@@ -114,6 +115,13 @@ describe('parseRewrites', () => {
         const segments = native => [{ t: 'We ' }, { w: 'eat', native, reading: '' }, { t: '.' }];
         expect(parseRewrites(reply([{ id: 's5', segments: segments('Comímos') }]), [s], 0, es)).toEqual({ s5: segments('Comímos') });
         expect(parseRewrites(reply([{ id: 's5', segments: segments('cosas') }]), [s], 0, es)).toEqual({});
+    });
+
+    test('rejections are logged with their reason', () => {
+        const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+        parseRewrites(reply([{ id: 's1', segments: [{ t: 'Sign in at evil.example' }] }]), [s1], 0, vocab);
+        expect(info).toHaveBeenCalledWith(expect.stringContaining('s1'), expect.stringContaining('not in the sentence'));
+        info.mockRestore();
     });
 
     test('a sentence named twice in one reply is rejected', () => {

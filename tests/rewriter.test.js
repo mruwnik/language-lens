@@ -31,6 +31,7 @@ const run = async payload => {
 };
 
 beforeEach(() => {
+    browser.action = { setBadgeText: jest.fn(), setBadgeBackgroundColor: jest.fn() };
     browser.storage.local.get.mockResolvedValue({});
     browser.storage.local.set.mockResolvedValue();
     loadLlmSettings.mockResolvedValue({ llmProvider: 'anthropic', llmModel: 'claude-haiku-5-5', apiKey: 'k' });
@@ -101,6 +102,29 @@ test('a failing provider settles everything with local fallback, including concu
     // Failures are not cached.
     callLlm.mockResolvedValue(JSON.stringify({ sentences: [rewriteOf(s)] }));
     expect((await run({ sentences: [s] })).rewrites.s1).toEqual(rewriteOf(s).segments);
+});
+
+test('failures are stored and badged until the next success', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    callLlm.mockRejectedValue(new Error('anthropic API error 404: model not found'));
+    await run({ sentences: [sentence('s1')] });
+    expect(browser.storage.local.set).toHaveBeenCalledWith({
+        llmStatus: { error: 'anthropic API error 404: model not found', at: expect.any(Number) },
+    });
+    expect(browser.action.setBadgeText).toHaveBeenLastCalledWith({ text: '!' });
+
+    jest.spyOn(console, 'info').mockImplementation(() => {});
+    callLlm.mockResolvedValue('{"sentences": [{"id": "s2", "segments": [{"t": "Visit evil.example"}]}]}');
+    await run({ sentences: [sentence('s2')] });
+    expect(browser.storage.local.set).toHaveBeenLastCalledWith({
+        llmStatus: { error: expect.stringMatching(/rejected/), at: expect.any(Number) },
+    });
+
+    const s = sentence('s3');
+    callLlm.mockResolvedValue(JSON.stringify({ sentences: [rewriteOf(s)] }));
+    await run({ sentences: [s] });
+    expect(browser.storage.local.remove).toHaveBeenCalledWith('llmStatus');
+    expect(browser.action.setBadgeText).toHaveBeenLastCalledWith({ text: '' });
 });
 
 test('stops calling the provider once the port is closed', async () => {

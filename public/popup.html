@@ -665,6 +665,11 @@
       color: #721c24;
     }
 
+    /* Stays put, so it doesn't stack on the transient status above it. */
+    .status.llm-status {
+      position: static;
+    }
+
     .status.warning {
       background: #fff3cd;
       color: #856404;
@@ -679,6 +684,7 @@
 <body>
   <div id="limitAlerts" class="limit-alerts"></div>
   <div id="status" class="status" role="status" aria-live="polite"></div>
+  <div id="llmStatus" class="status llm-status" role="alert" hidden></div>
 
   <div class="section api-section">
     <details id="LLMDetails">

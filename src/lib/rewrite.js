@@ -138,9 +138,14 @@ const isInflectionOf = (seg, entry) =>
     && notMuchLonger(seg.native, entry.native) && sharesStem(seg.native, entry.native)
     && (!seg.reading || notMuchLonger(seg.reading, entry.ruby || entry.native));
 
-/** Returns normalized segments, or null if the rewrite can't be trusted. */
+class Rejected extends Error {}
+const reject = reason => {
+    throw new Rejected(reason);
+};
+
+/** Returns normalized segments; throws Rejected if the rewrite can't be trusted. */
 const validateSegments = (segments, sentence, level, vocab) => {
-    if (!Array.isArray(segments)) return null;
+    if (!Array.isArray(segments)) reject('segments is not a list');
     const keyByLower = new Map(sentence.candidates.map(c => [c.key.toLowerCase(), c.key]));
     const unused = [...sentence.candidates];
     const out = [];
@@ -157,13 +162,16 @@ const validateSegments = (segments, sentence, level, vocab) => {
         } else if (typeof seg?.w === 'string' && fields.every(f => ['w', 'native', 'reading'].includes(f))) {
             const key = keyByLower.get(seg.w.toLowerCase());
             const idx = unused.findIndex(c => c.key === key);
-            if (idx < 0 || !isText(seg.native) || !seg.native.trim()) return null;
+            if (idx < 0) reject(`"${seg.w}" is not an unused candidate`);
+            if (!isText(seg.native) || !seg.native.trim()) reject(`bad native for "${key}"`);
             const reading = isText(seg.reading) ? seg.reading : '';
-            if (!isInflectionOf({ native: seg.native, reading }, Object.hasOwn(vocab, key) ? vocab[key] : null)) return null;
+            if (!isInflectionOf({ native: seg.native, reading }, Object.hasOwn(vocab, key) ? vocab[key] : null)) {
+                reject(`"${seg.native}" (${reading}) is not a form of "${key}"`);
+            }
             out.push({ w: key, native: seg.native, reading });
             used.push(...tokens(unused.splice(idx, 1)[0].surface));
         } else {
-            return null;
+            reject(`unexpected segment ${JSON.stringify(seg)}`);
         }
     }
 
@@ -176,12 +184,13 @@ const validateSegments = (segments, sentence, level, vocab) => {
             available.set(t, available.get(t) - 1);
             kept++;
         } else if (!ADDABLE.has(t)) {
-            return null;
+            reject(`"${t}" is not in the sentence`);
         }
     }
     // Dropping a few words is fine; dropping most of the sentence is not a rewrite.
     const overlap = (2 * kept) / (used.length + written.length + original.length);
-    return overlap >= MIN_OVERLAP ? out : null;
+    if (overlap < MIN_OVERLAP) reject('too much of the sentence was dropped');
+    return out;
 };
 
 /**
@@ -198,9 +207,15 @@ export const parseRewrites = (text, sentences, level, vocab) => {
     data.sentences.forEach(entry => {
         const sentence = byId.get(entry?.id);
         // Another sentence's text could have asked for a second answer to this one.
-        if (!sentence || counts.get(entry.id) > 1) return;
-        const segments = validateSegments(entry.segments, sentence, level, vocab);
-        if (segments) result[sentence.id] = segments;
+        if (!sentence) return;
+        try {
+            if (counts.get(entry.id) > 1) reject('answered more than once');
+            result[sentence.id] = validateSegments(entry.segments, sentence, level, vocab);
+        } catch (err) {
+            if (!(err instanceof Rejected)) throw err;
+            // Info, not error: tells validation rejects apart from API failures.
+            console.info(`Rewrite of ${sentence.id} rejected (${sentence.text}):`, err.message);
+        }
     });
     return result;
 };

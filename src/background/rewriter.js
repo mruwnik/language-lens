@@ -2,6 +2,7 @@ import { callLlm, buildNewWordsPrompt, NEW_WORDS_SYSTEM_PROMPT } from '../lib/ll
 import { loadLlmSettings } from '../lib/settings.js';
 import { reserveTokens } from '../lib/tokenCounter.js';
 import { isKanji } from '../lib/textProcessing.js';
+import { reportFailure, reportSuccess } from './llmStatus.js';
 import {
     buildRewritePrompt,
     rewriteSystemPrompt,
@@ -125,18 +126,27 @@ export async function handleRewrite({ sentences, vocab, lang, grammarLevel }, ch
     send(cached);
 
     const context = { vocab, lang, level, settings };
+    let called = false;
+    let accepted = 0;
+    let failure = null;
     const fetching = Promise.all(batchByChars(toFetch).map(batch => withSlot(async () => {
         const rewrites = {};
         try {
             if (!channel.isOpen() && !batch.some(s => hasWaiters(s.cacheKey))) return;
+            called = true;
             const parsed = await rewriteWithRetries(batch, context);
+            if (!parsed) failure = 'the reply was not the requested JSON';
             batch.forEach(s => {
                 const segments = parsed?.[s.id];
-                if (segments) setRewrite(s.cacheKey, segments);
+                if (segments) {
+                    setRewrite(s.cacheKey, segments);
+                    accepted++;
+                }
                 rewrites[s.id] = segments ?? null;
             });
         } catch (err) {
             console.error('Rewrite batch failed, using local replacement:', err);
+            failure = err.message;
         } finally {
             batch.forEach(s => {
                 settlePending(s.cacheKey, null);
@@ -148,6 +158,9 @@ export async function handleRewrite({ sentences, vocab, lang, grammarLevel }, ch
 
     await Promise.all([fetching, ...waiting]);
     channel.send({ type: 'TRANSLATION_COMPLETE' });
+    if (!called) return;
+    failure ??= accepted ? null : 'every rewrite was rejected by validation';
+    await (failure ? reportFailure(failure) : reportSuccess()).catch(err => console.error('Could not record LLM status:', err));
 }
 
 const initializeNewWord = word => {

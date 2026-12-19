@@ -8,12 +8,15 @@ jest.mock('../src/background/rewriter.js', () => ({
 }));
 
 const listeners = {};
+// Outlives the clearAllMocks before each test, which would hide calls made at start.
+const badges = [];
 const addListener = name => jest.fn(fn => { listeners[name] = fn; });
 
 global.browser = {
-    storage: { local: { get: jest.fn(async () => ({})), set: jest.fn() } },
+    // A failure stored before this start.
+    storage: { local: { get: jest.fn(async key => (key === 'llmStatus' ? { llmStatus: { error: 'x', at: 1 } } : {})), set: jest.fn() } },
     runtime: { onMessage: { addListener: addListener('message') }, onConnect: { addListener: addListener('connect') } },
-    action: { setIcon: jest.fn(), setTitle: jest.fn() },
+    action: { setIcon: jest.fn(), setTitle: jest.fn(), setBadgeText: jest.fn(async badge => { badges.push(badge); }), setBadgeBackgroundColor: jest.fn() },
 };
 
 const { loadLlmSettings } = require('../src/lib/settings.js');
@@ -22,6 +25,11 @@ require('../src/background/background.js');
 
 const sendMessage = message => new Promise(resolve => {
     expect(listeners.message(message, {}, resolve)).toBe(true);
+});
+
+test('a stored LLM failure shows the badge on start', async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(badges).toEqual([{ text: '!' }]);
 });
 
 test('one-shot messages get a response through runtime.onMessage', async () => {

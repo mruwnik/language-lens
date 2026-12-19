@@ -55,6 +55,7 @@ const {
     suggestRelatedWords,
     mergeImportedWords,
     populateModels,
+    renderLlmStatus,
 } = require('../src/popup/popup.js');
 const { handleVocabMessage } = require('../src/background/vocabStore.js');
 
@@ -214,6 +215,19 @@ describe('Storage Functions', () => {
         test('needs some words first', async () => {
             await expect(suggestRelatedWords('ja', {})).rejects.toThrow(MESSAGES.NO_WORDS_FOR_SUGGESTIONS);
         });
+    });
+});
+
+describe('renderLlmStatus', () => {
+    test('shows the last LLM failure as text, and nothing once it has cleared', () => {
+        document.body.innerHTML = '<div id="llmStatus" hidden></div>';
+        const box = document.getElementById('llmStatus');
+        renderLlmStatus({ error: `anthropic API error 404: ${XSS}`, at: Date.now() });
+        expect(box.hidden).toBe(false);
+        expect(box.textContent).toContain(`LLM unavailable: anthropic API error 404: ${XSS} — using simple replacement`);
+        expect(document.querySelector('img')).toBeNull();
+        renderLlmStatus(undefined);
+        expect(box.hidden).toBe(true);
     });
 });
 

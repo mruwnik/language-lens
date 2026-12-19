@@ -4,6 +4,7 @@ import { getTokenUsage, getDateKey, getMonthStartKey } from '../lib/tokenCounter
 import { loadCache } from '../lib/translationCache.js';
 import { handleRewrite, handleRequestNewWords, llmConfigured } from './rewriter.js';
 import { handleVocabMessage } from './vocabStore.js';
+import { restoreBadge } from './llmStatus.js';
 
 const ICONS = {
   normal: {
@@ -134,6 +135,5 @@ browser.runtime.onConnect.addListener(port => {
     });
 });
 
-loadCache()
-    .then(updateExtensionIcon)
+Promise.all([loadCache().then(updateExtensionIcon), restoreBadge()])
     .catch(err => console.error('Background initialisation failed:', err));
