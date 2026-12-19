@@ -26,5 +26,5 @@ test('the manifest loads as a Chrome service worker and as Firefox background sc
     expect(manifest.background).toEqual({ service_worker: 'background.js', scripts: ['background.js'] });
     // Before 121, each browser refuses or doesn't start a background that also names the other's key.
     expect(manifest.minimum_chrome_version).toBe('121');
-    expect(manifest.browser_specific_settings.gecko.strict_min_version).toBe('121.0');
+    expect(parseFloat(manifest.browser_specific_settings.gecko.strict_min_version)).toBeGreaterThanOrEqual(121);
 });

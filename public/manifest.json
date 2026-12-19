@@ -78,11 +78,13 @@
     "browser_specific_settings": {
       "gecko": {
         "id": "language-lens@example.com",
-        "strict_min_version": "121.0",
+        "strict_min_version": "140.0",
         "data_collection_permissions": {
-          "required": ["websiteContent"],
-          "optional": ["websiteActivity", "authenticationInfo", "technicalAndInteraction"]
+          "required": ["websiteContent", "websiteActivity"]
         }
+      },
+      "gecko_android": {
+        "strict_min_version": "142.0"
       }
     },
 
