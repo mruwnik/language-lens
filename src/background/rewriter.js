@@ -177,6 +177,9 @@ const abortUnwanted = () => running.forEach(task => {
     if (task.controller && !task.batch.some(s => isWanted(s.cacheKey))) task.controller.abort();
 });
 
+// A page can make any number of endless "sentences", each a new paid call.
+export const MAX_SENTENCE_CHARS = 500;
+
 /**
  * Streams {type: 'PARTIAL_RESULT', rewrites: {id: segments | null}} then
  * {type: 'TRANSLATION_COMPLETE'}. null means the rewrite definitively failed.
@@ -184,13 +187,14 @@ const abortUnwanted = () => running.forEach(task => {
  * @param {{send: (msg) => boolean, onCancel: (fn: (ids?: string[]) => void) => void}} channel
  *   onCancel's callback gets the ids no longer wanted, or nothing for all of them.
  */
-export async function handleRewrite({ sentences, vocab, lang, grammarLevel }, channel) {
+export async function handleRewrite({ sentences: asked, vocab, lang, grammarLevel }, channel) {
     const level = effectiveGrammarLevel(grammarLevel);
     const send = rewrites => Object.keys(rewrites).length && channel.send({ type: 'PARTIAL_RESULT', rewrites });
     const settings = await loadLlmSettings();
-
-    if (!llmConfigured(settings)) {
-        send(Object.fromEntries(sentences.map(s => [s.id, null])));
+    const local = asked.filter(s => !llmConfigured(settings) || s.text.length > MAX_SENTENCE_CHARS);
+    send(Object.fromEntries(local.map(s => [s.id, null])));
+    const sentences = asked.filter(s => !local.includes(s));
+    if (!sentences.length) {
         channel.send({ type: 'TRANSLATION_COMPLETE' });
         return;
     }

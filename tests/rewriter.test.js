@@ -88,6 +88,17 @@ test('OpenWebUI works without an API key', async () => {
     expect((await run({ sentences: [s] })).rewrites.s1).toMatchObject(rewriteOf(s).segments);
 });
 
+test('overlong sentences are never sent, and fall back to local replacement', async () => {
+    const long = sentence('s1');
+    long.text += ' and'.repeat(150);
+    const short = sentence('s2');
+    callLlm.mockResolvedValue(JSON.stringify({ sentences: [rewriteOf(short)] }));
+    const { rewrites } = await run({ sentences: [long, short] });
+    expect(rewrites.s1).toBeNull();
+    expect(rewrites.s2).toMatchObject(rewriteOf(short).segments);
+    expect(callLlm.mock.calls.map(([, { prompt }]) => prompt).join('')).not.toContain(' and'.repeat(150));
+});
+
 test('valid rewrites are streamed and cached; omitted sentences fall back', async () => {
     const a = sentence('s1');
     const b = sentence('s2');
