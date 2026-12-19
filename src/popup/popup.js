@@ -1,4 +1,5 @@
 import { defaultDictionaries } from "../lib/defaultDictionaries.js";
+import { withDefaults } from "../lib/languageData.js";
 import {
   getAvailableModels,
   pickDefaultModel,
@@ -65,37 +66,18 @@ export const validateNewWord = (en, translation, words) => {
 export const clearInputs = (...inputs) =>
   inputs.forEach((input) => (input.value = ""));
 
-export const loadLanguageData = async (lang) => {
-  const data = await browser.storage.local.get(lang);
-  if (!data[lang]) {
-    const defaultDict = defaultDictionaries[lang];
-    if (defaultDict) {
-      return {
-        words: { ...defaultDict.words },
-        settings: { ...defaultDict.settings },
-      };
-    }
-    return { words: {}, settings: { voice: `${lang}-${lang.toUpperCase()}` } };
-  }
-  return data[lang];
-};
+export const loadLanguageData = async (lang) =>
+  withDefaults(lang, (await browser.storage.local.get(lang))[lang]);
 
-// The content script bumps view counts in storage while the popup is open,
-// so every write re-reads storage instead of saving an in-memory copy.
-const updateLanguageData = async (lang, update) => {
-  const updated = update(await loadLanguageData(lang));
-  await browser.storage.local.set({ [lang]: updated });
-  return updated;
-};
+// Tabs bump view counts while the popup is open, so edits are sent as changes for the
+// background to apply in turn (see vocabStore.js), never as a saved copy.
+const updateVocab = async (lang, update) =>
+  (await browser.runtime.sendMessage({ type: "UPDATE_VOCAB", lang, update })).data;
 
 export const addWord = async (lang, en, native, ruby) => {
   const data = await loadLanguageData(lang);
   const error = validateNewWord(en, native, data.words);
-  if (!error) {
-    await browser.storage.local.set({
-      [lang]: { ...data, words: { ...data.words, [en]: createWord(native, ruby) } },
-    });
-  }
+  if (!error) await updateVocab(lang, { words: { [en]: createWord(native, ruby) }, onlyNew: true });
   return { error };
 };
 
@@ -132,10 +114,7 @@ const updateHeader = (lang, data) => {
     textContent: "漢字",
   });
   toggle.addEventListener("click", async () => {
-    await updateLanguageData(lang, (d) => ({
-      ...d,
-      settings: { ...d.settings, showKanji: !(d.settings?.showKanji ?? true) },
-    }));
+    await updateVocab(lang, { settings: { showKanji: !showKanji } });
     refreshWords(lang);
   });
   reading.append(" ", toggle);
@@ -169,7 +148,7 @@ const showUndoMessage = (lang, key, wordData) => {
   undoBtn.addEventListener("click", async () => {
     clearTimeout(timeout);
     dismiss();
-    await updateLanguageData(lang, (d) => ({ ...d, words: { [key]: wordData, ...d.words } }));
+    await updateVocab(lang, { words: { [key]: wordData }, onlyNew: true });
     refreshWords(lang);
   });
 };
@@ -186,22 +165,13 @@ const wordRow = (lang, key, data, settings) => {
   const speakBtn = el("button", { className: "speak-btn", textContent: "🔊" });
 
   kanjiToggle.addEventListener("click", async () => {
-    await updateLanguageData(lang, (d) => ({
-      ...d,
-      words: { ...d.words, [key]: { ...d.words[key], useKanji: !d.words[key]?.useKanji } },
-    }));
+    await updateVocab(lang, { words: { [key]: { ...data, useKanji: !data.useKanji } } });
     refreshWords(lang);
   });
 
   deleteBtn.addEventListener("click", async () => {
-    let deleted;
-    const updated = await updateLanguageData(lang, (d) => {
-      const { [key]: removed, ...words } = d.words;
-      deleted = removed;
-      return { ...d, words };
-    });
-    renderWords(lang, updated);
-    if (deleted) showUndoMessage(lang, key, deleted);
+    renderWords(lang, await updateVocab(lang, { words: { [key]: null } }));
+    showUndoMessage(lang, key, data);
   });
 
   speakBtn.addEventListener("click", () =>
@@ -687,14 +657,11 @@ async function importWords(file, fallbackLang, knownLangs) {
     }
     const lang = knownLangs.includes(importData.language) ? importData.language : fallbackLang;
 
-    let result;
-    await updateLanguageData(lang, (data) => {
-      result = mergeImportedWords(data.words, importData.words);
-      const importedSettings = isPlainObject(importData.settings) ? importData.settings : {};
-      return { ...data, words: result.words, settings: { ...importedSettings, ...data.settings } };
-    });
+    const data = await loadLanguageData(lang);
+    const { words, added, updated, skipped } = mergeImportedWords(data.words, importData.words);
+    const importedSettings = isPlainObject(importData.settings) ? importData.settings : {};
+    await updateVocab(lang, { words, settings: { ...importedSettings, ...data.settings } });
 
-    const { added, updated, skipped } = result;
     showStatus(
       `Imported into ${lang}: ${added} added, ${updated} updated` + (skipped ? `, ${skipped} invalid skipped.` : "."),
       skipped ? "warning" : "success");
@@ -766,7 +733,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     await browser.storage.local.set({ lastLanguage: lang });
     // The content script only sees words that are in storage.
     if (!(await browser.storage.local.get(lang))[lang] && defaultDictionaries[lang]) {
-      await browser.storage.local.set({ [lang]: await loadLanguageData(lang) });
+      await updateVocab(lang, {});
     }
     updateFormPlaceholders(lang, elements.newTranslation, elements.newFurigana);
     refreshWords(lang);

@@ -30,6 +30,13 @@ test('one-shot messages get a response through runtime.onMessage', async () => {
     await expect(sendMessage({ type: 'SETTINGS_UPDATED' })).resolves.toEqual({});
 });
 
+test('vocabulary writes go through the background', async () => {
+    browser.storage.local.get.mockResolvedValue({});
+    const { data } = await sendMessage({ type: 'UPDATE_VOCAB', lang: 'xx', update: { words: { cat: { native: 'c' } } } });
+    expect(data.words).toEqual({ cat: { native: 'c' } });
+    expect(browser.storage.local.set).toHaveBeenCalledWith({ xx: data });
+});
+
 test('icon state reads token usage for the configured llmModel', async () => {
     const today = new Date().toISOString().split('T')[0];
     browser.storage.local.get.mockResolvedValue({ tokenCounts: { 'gpt-x': { input: { [today]: 90 }, output: { [today]: 0 } } } });

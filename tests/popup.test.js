@@ -56,6 +56,7 @@ const {
     mergeImportedWords,
     populateModels,
 } = require('../src/popup/popup.js');
+const { handleVocabMessage } = require('../src/background/vocabStore.js');
 
 const XSS = '<img src=x onerror="window.pwned=1">';
 
@@ -65,6 +66,7 @@ const useStore = (initial) => {
     browser.storage.local.get.mockImplementation(async keys => Object.fromEntries(
         [keys].flat().filter(key => key in store).map(key => [key, store[key]])));
     browser.storage.local.set.mockImplementation(async updates => { Object.assign(store, updates); });
+    browser.runtime.sendMessage.mockImplementation(async message => handleVocabMessage(message));
 };
 
 describe('Pure Functions', () => {
@@ -168,6 +170,14 @@ describe('Storage Functions', () => {
                     test: { native: 'テスト', ruby: 'てすと', viewCount: 0 }
                 },
                 settings: { voice: 'ja-JP' }
+            });
+        });
+
+        test('writes through the background, which serialises vocabulary writes', async () => {
+            useStore({ ja: { words: {}, settings: {} } });
+            await addWord('ja', 'test', 'テスト', '');
+            expect(browser.runtime.sendMessage).toHaveBeenCalledWith({
+                type: 'UPDATE_VOCAB', lang: 'ja', update: { words: { test: { native: 'テスト', viewCount: 0 } }, onlyNew: true },
             });
         });
 
@@ -430,6 +440,7 @@ describe('DOM Functions', () => {
             await new Promise(resolve => setTimeout(resolve, 0));
 
             expect(store.ja.words).toEqual({});
+            expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: 'UPDATE_VOCAB', lang: 'ja', update: { words: { [XSS]: null } } });
             expect(document.querySelector('img')).toBeNull();
             expect(document.querySelector('.undo-message span').textContent).toBe(`"${XSS}" deleted`);
         });

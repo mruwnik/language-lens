@@ -2,6 +2,7 @@ import { loadLlmSettings } from '../lib/settings.js';
 import { getTokenUsage, getDateKey, getMonthStartKey } from '../lib/tokenCounter.js';
 import { loadCache } from '../lib/translationCache.js';
 import { handleRewrite, handleRequestNewWords, llmConfigured } from './rewriter.js';
+import { handleVocabMessage } from './vocabStore.js';
 
 const ICONS = {
   normal: {
@@ -90,9 +91,12 @@ const handleMessage = async request => {
         case 'TOKEN_COUNT_UPDATED':
             await updateExtensionIcon();
             return {};
-        default:
+        default: {
+            const vocabResult = handleVocabMessage(request);
+            if (vocabResult) return vocabResult;
             console.warn(`Unknown message type: ${request?.type}`);
             return {};
+        }
     }
 };
 
