@@ -1,5 +1,5 @@
 import '../lib/browser.js';
-import { loadLlmSettings } from '../lib/settings.js';
+import { loadLlmSettings, repairSavedModels } from '../lib/settings.js';
 import { getTokenUsage, getDateKey, getMonthStartKey } from '../lib/tokenCounter.js';
 import { loadCache } from '../lib/translationCache.js';
 import { handleRewrite, handleRequestNewWords, llmConfigured } from './rewriter.js';
@@ -90,6 +90,9 @@ const handleMessage = async request => {
             return result;
         }
         case 'SETTINGS_UPDATED':
+            await repairSavedModels();
+            await updateExtensionIcon();
+            return {};
         case 'TOKEN_COUNT_UPDATED':
             await updateExtensionIcon();
             return {};
@@ -135,5 +138,7 @@ browser.runtime.onConnect.addListener(port => {
     });
 });
 
-Promise.all([loadCache().then(updateExtensionIcon), restoreBadge()])
+// Old installs can have a retired model saved, which would fail every request.
+Promise.all([loadCache(), repairSavedModels(), restoreBadge()])
+    .then(updateExtensionIcon)
     .catch(err => console.error('Background initialisation failed:', err));

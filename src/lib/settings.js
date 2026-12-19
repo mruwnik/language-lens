@@ -134,6 +134,27 @@ export function pickDefaultModel(provider, models) {
 }
 
 /**
+ * The saved models, unless the provider's live list no longer has them (a retired model
+ * fails every request): then a default model and "same as main" for suggestions.
+ */
+export function chooseModels(provider, { models, live }, model, suggestion) {
+  if (!model || (live && !models.includes(model))) model = pickDefaultModel(provider, models);
+  if (live && suggestion && suggestion !== model && !models.includes(suggestion)) suggestion = '';
+  return { model, suggestion };
+}
+
+/** Repairs saved models without waiting for the popup. Returns whether anything changed. */
+export async function repairSavedModels() {
+  const { llmModel = '', suggestionModel = '' } = await browser.storage.local.get(['llmModel', 'suggestionModel']);
+  const { llmProvider, apiKey, baseUrl } = await loadLlmSettings();
+  const list = await getAvailableModels(llmProvider, { apiKey, baseUrl });
+  const { model = '', suggestion } = chooseModels(llmProvider, list, llmModel, suggestionModel);
+  if (model === llmModel && suggestion === suggestionModel) return false;
+  await saveLlmSettings({ llmModel: model, suggestionModel: suggestion });
+  return true;
+}
+
+/**
  * Returns {models, live, error?}. `live` is false when the list is the static
  * fallback rather than what the provider actually serves.
  */

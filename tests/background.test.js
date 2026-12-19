@@ -1,6 +1,7 @@
 import { jest } from '@jest/globals';
 
-jest.mock('../src/lib/settings.js', () => ({ loadLlmSettings: jest.fn() }));
+let mockRepairs = 0;
+jest.mock('../src/lib/settings.js', () => ({ loadLlmSettings: jest.fn(), repairSavedModels: jest.fn(async () => { mockRepairs++; }) }));
 jest.mock('../src/background/rewriter.js', () => ({
     handleRewrite: jest.fn(async (payload, channel) => channel.send({ type: 'TRANSLATION_COMPLETE' })),
     handleRequestNewWords: jest.fn(async () => ({ newWords: { dog: { native: '犬' } } })),
@@ -30,6 +31,12 @@ const sendMessage = message => new Promise(resolve => {
 test('a stored LLM failure shows the badge on start', async () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(badges).toEqual([{ text: '!' }]);
+});
+
+test('saved models are repaired on start and when settings change', async () => {
+    expect(mockRepairs).toBe(1);
+    await sendMessage({ type: 'SETTINGS_UPDATED' });
+    expect(mockRepairs).toBe(2);
 });
 
 test('one-shot messages get a response through runtime.onMessage', async () => {

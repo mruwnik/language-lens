@@ -8,6 +8,7 @@ import {
     getAvailableModels,
     pickDefaultModel,
     matchesUrlPattern,
+    repairSavedModels,
 } from '../src/lib/settings.js';
 
 let store;
@@ -210,5 +211,35 @@ describe('getAvailableModels', () => {
         expect(result.models).toContain('claude-haiku-5-5');
         expect(result).toMatchObject({ live: false, error: expect.any(String) });
         expect(store.modelCache).toEqual({});
+    });
+});
+
+describe('repairSavedModels', () => {
+    const listModels = (...ids) => jsonResponse({ data: ids.map(id => ({ id })), has_more: false });
+
+    test('replaces a retired model and a retired suggestion model, keeps served ones', async () => {
+        store = { llmProvider: 'anthropic', anthropicApiKey: 'k', llmModel: 'claude-3-haiku-20240307', suggestionModel: 'claude-2' };
+        fetch.mockResolvedValue(listModels('claude-opus-5-5', 'claude-haiku-5-5'));
+        expect(await repairSavedModels()).toBe(true);
+        expect(store).toMatchObject({ llmModel: 'claude-haiku-5-5', suggestionModel: '' });
+
+        browser.storage.local.set.mockClear();
+        expect(await repairSavedModels()).toBe(false);
+        expect(browser.storage.local.set).not.toHaveBeenCalledWith(expect.objectContaining({ llmModel: expect.anything() }));
+    });
+
+    test('picks a model when none is saved', async () => {
+        store = { llmProvider: 'openai', openaiApiKey: 'k' };
+        fetch.mockResolvedValue(jsonResponse({ data: [{ id: 'gpt-9', created: 2 }, { id: 'gpt-9-mini', created: 1 }] }));
+        await repairSavedModels();
+        expect(store.llmModel).toBe('gpt-9-mini');
+    });
+
+    test('keeps the saved model when the list could not be fetched', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        store = { llmProvider: 'openai', openaiApiKey: 'k', llmModel: 'mine' };
+        fetch.mockRejectedValue(new Error('offline'));
+        expect(await repairSavedModels()).toBe(false);
+        expect(store.llmModel).toBe('mine');
     });
 });

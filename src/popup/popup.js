@@ -3,7 +3,7 @@ import { defaultDictionaries } from "../lib/defaultDictionaries.js";
 import { withDefaults } from "../lib/languageData.js";
 import {
   getAvailableModels,
-  pickDefaultModel,
+  chooseModels,
   loadLlmSettings,
   saveLlmSettings,
   loadKey
@@ -253,13 +253,9 @@ export async function populateModels(provider, { force = false } = {}) {
   if (document.getElementById("llmProvider").value !== provider) return undefined;
   if (error) showStatus(`Couldn't load ${provider} models (${error}).`);
 
-  let model = settings.llmProvider === provider ? settings.llmModel : undefined;
-  // A model the provider no longer lists (e.g. a retired default) would fail every request.
-  if (!model || (live && !models.includes(model))) {
-    model = pickDefaultModel(provider, models);
-  }
+  const { model, suggestion } = chooseModels(provider, { models, live },
+    settings.llmProvider === provider ? settings.llmModel : undefined, suggestionModel);
   const options = model && !models.includes(model) ? [model, ...models] : models;
-  const suggestion = !live || options.includes(suggestionModel) ? suggestionModel : "";
   const suggestionOptions = suggestion && !options.includes(suggestion) ? [suggestion, ...options] : options;
 
   fillSelect(document.getElementById("llmModel"), options.map(m => [m, m]), model ?? "");
