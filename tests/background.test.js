@@ -1,0 +1,50 @@
+import { jest } from '@jest/globals';
+
+jest.mock('../src/lib/settings.js', () => ({ loadLlmSettings: jest.fn() }));
+jest.mock('../src/background/rewriter.js', () => ({
+    handleRewrite: jest.fn(async (payload, channel) => channel.send({ type: 'TRANSLATION_COMPLETE' })),
+    handleRequestNewWords: jest.fn(async () => ({ newWords: { dog: { native: '犬' } } })),
+}));
+
+const listeners = {};
+const addListener = name => jest.fn(fn => { listeners[name] = fn; });
+
+global.browser = {
+    storage: { local: { get: jest.fn(async () => ({})), set: jest.fn() } },
+    runtime: { onMessage: { addListener: addListener('message') }, onConnect: { addListener: addListener('connect') } },
+    action: { setIcon: jest.fn(), setTitle: jest.fn() },
+};
+
+const { loadLlmSettings } = require('../src/lib/settings.js');
+loadLlmSettings.mockResolvedValue({ llmProvider: 'openai', llmModel: 'gpt-x', apiKey: 'k', dailyTokenLimit: 100 });
+require('../src/background/background.js');
+
+const sendMessage = message => new Promise(resolve => {
+    expect(listeners.message(message, {}, resolve)).toBe(true);
+});
+
+test('one-shot messages get a response through runtime.onMessage', async () => {
+    await expect(sendMessage({ type: 'REQUEST_NEW_WORDS', payload: { currentWords: [], language: 'ja' } }))
+        .resolves.toEqual({ newWords: { dog: { native: '犬' } } });
+    await expect(sendMessage({ type: 'SETTINGS_UPDATED' })).resolves.toEqual({});
+});
+
+test('icon state reads token usage for the configured llmModel', async () => {
+    const today = new Date().toISOString().split('T')[0];
+    browser.storage.local.get.mockResolvedValue({ tokenCounts: { 'gpt-x': { input: { [today]: 90 }, output: { [today]: 0 } } } });
+    await sendMessage({ type: 'SETTINGS_UPDATED' });
+    expect(browser.action.setTitle).toHaveBeenLastCalledWith({ title: 'Approaching daily token limit (90%)' });
+});
+
+test('rewrites stream over a port', async () => {
+    const posted = [];
+    const port = {
+        postMessage: msg => posted.push(msg),
+        onMessage: { addListener: fn => { port.receive = fn; } },
+        onDisconnect: { addListener: jest.fn() },
+    };
+    listeners.connect(port);
+    port.receive({ type: 'REWRITE', payload: { sentences: [] } });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(posted).toEqual([{ type: 'TRANSLATION_COMPLETE' }]);
+});
