@@ -4,13 +4,11 @@
 import { debounce } from './utils.js';
 import { isKanji } from './textProcessing.js';
 import { isoLocal } from './fsrs.js';
-import { blockKey, migrate, itemsView, keyItems, rewriteOption } from './items.js';
+import { blockKey, migrate, itemsView, keyItems, rewriteOption, displaySignature } from './items.js';
 
 export { eligibleKeys } from './items.js';
 
 const FLUSH_DELAY_MS = 1000;
-// What rendering and rewrites use; schedules only order the items.
-const DISPLAY_FIELDS = ['native', 'ruby', 'useKanji', 'gloss', 'keys'];
 
 let currentLang = 'ja';
 let currentItems = {};
@@ -48,15 +46,10 @@ export async function loadVocab() {
     };
 }
 
-const displaySignature = stored => {
-    const data = migrate(stored);
-    return JSON.stringify([
-        data?.settings ?? {},
-        Object.entries(itemsView(data))
-            .map(([id, w]) => [id, ...DISPLAY_FIELDS.map(f => w[f] ?? null)])
-            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-    ]);
-};
+// The store stamps each write with what it displays; older data has no stamp to compare.
+const displayChanged = ({ oldValue, newValue }) => (oldValue?.display && newValue?.display
+    ? oldValue.display !== newValue.display
+    : displaySignature(migrate(oldValue)) !== displaySignature(migrate(newValue)));
 
 /** Calls `cb(vocab)` when what is displayed would change; schedule and count updates are ignored. */
 export function onVocabChanged(cb) {
@@ -68,9 +61,7 @@ export function onVocabChanged(cb) {
         const langChanged = changes.lastLanguage
             && (changes.lastLanguage.newValue ?? 'ja') !== currentLang;
         const vocabChange = changes[currentLang];
-        const displayChanged = vocabChange
-            && displaySignature(vocabChange.oldValue) !== displaySignature(vocabChange.newValue);
-        if (langChanged || displayChanged) cb(await loadVocab());
+        if (langChanged || (vocabChange && displayChanged(vocabChange))) cb(await loadVocab());
     });
 }
 

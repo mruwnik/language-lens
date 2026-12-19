@@ -7,11 +7,14 @@
 // synced, otherwise empty, so standalone the outbox is the item's whole history.
 import { withDefaults } from '../lib/languageData.js';
 import { fold, localDay, isoLocal } from '../lib/fsrs.js';
-import { blockKey, front, newItem, put, setKanjiOverride, wordsView } from '../lib/items.js';
+import { blockKey, front, newItem, put, setKanjiOverride, wordsView, displayStamp } from '../lib/items.js';
 
-export const outboxKey = lang => `outbox:${lang}`;
-// Standalone, the outbox only grows (one key, rewritten on every flush); past this, its oldest
-// whole days are folded into bases.
+// The outbox is stored a day per key, listed in `outboxDays:<lang>`: storage.onChanged clones
+// every written value into every tab, so a flush should write only the day it adds to.
+const legacyOutboxKey = lang => `outbox:${lang}`;
+const daysKey = lang => `outboxDays:${lang}`;
+const shardKey = (lang, day) => `outbox:${lang}:${day}`;
+// Standalone, the outbox only grows; past this, its oldest whole days are folded into bases.
 export const MAX_OUTBOX = 20000;
 const FLAG_EVENTS = new Set(['retire', 'restore']);
 
@@ -35,23 +38,65 @@ const serially = fn => {
  * `change({data, outbox})` mutates them and returns true to save, false to leave storage
  * untouched. `data` is null when nothing is stored, unless `defaults`.
  */
+const byDay = outbox => {
+    const days = new Map();
+    outbox.forEach(e => {
+        const day = localDay(e.ts);
+        if (!days.has(day)) days.set(day, []);
+        days.get(day).push(e);
+    });
+    return days;
+};
+
+/** The outbox in day order, with what each stored day held, to write back only changed days. */
+const loadOutbox = async (lang, stored) => {
+    const days = stored[daysKey(lang)] ?? [];
+    const shards = days.length ? await browser.storage.local.get(days.map(d => shardKey(lang, d))) : {};
+    const outbox = days.flatMap(d => shards[shardKey(lang, d)] ?? []);
+    const legacy = stored[legacyOutboxKey(lang)];
+    if (Array.isArray(legacy)) {
+        const ids = new Set(outbox.map(e => e.id));
+        outbox.push(...legacy.filter(e => !ids.has(e.id)));
+    }
+    const before = new Map(days.map(d => [d, JSON.stringify(shards[shardKey(lang, d)] ?? [])]));
+    return { outbox, before, legacy: Array.isArray(legacy) };
+};
+
+const saveOutbox = async (lang, data, { outbox, before, legacy }) => {
+    const now = byDay(outbox);
+    const days = [...now.keys()].sort();
+    const update = data ? { [lang]: data } : {};
+    now.forEach((entries, day) => {
+        if (before.get(day) !== JSON.stringify(entries)) update[shardKey(lang, day)] = entries;
+    });
+    if (days.join() !== [...before.keys()].join()) update[daysKey(lang)] = days;
+    await browser.storage.local.set(update);
+    // Removed only once the days holding them are written.
+    const gone = [...before.keys()].filter(d => !now.has(d)).map(d => shardKey(lang, d));
+    if (legacy) gone.push(legacyOutboxKey(lang));
+    if (gone.length) await browser.storage.local.remove(gone);
+};
+
+const readStored = lang => browser.storage.local.get([lang, daysKey(lang), legacyOutboxKey(lang), 'syncSettings']);
+
 const write = (lang, change, { defaults = false } = {}) => serially(async () => {
-    const key = outboxKey(lang);
-    const { [lang]: stored, [key]: outbox = [], syncSettings } = await browser.storage.local.get([lang, key, 'syncSettings']);
-    const state = { data: stored || defaults ? withDefaults(lang, stored) : null, outbox };
+    const stored = await readStored(lang);
+    const loaded = await loadOutbox(lang, stored);
+    const state = { data: stored[lang] || defaults ? withDefaults(lang, stored[lang]) : null, outbox: loaded.outbox };
     if (await change(state)) {
         // Syncing drains the outbox; compacting would drop events the server hasn't had.
-        if (!syncSettings?.enabled) compact(state);
-        await browser.storage.local.set({ [lang]: state.data, [key]: state.outbox });
+        if (!stored.syncSettings?.enabled) compact(state);
+        if (state.data) state.data.display = displayStamp(state.data);
+        await saveOutbox(lang, state.data, { ...loaded, outbox: state.outbox });
     }
     return state;
 });
 
 /** Reads without the writer, for callers that only look. */
 export const readLang = async lang => {
-    const key = outboxKey(lang);
-    const { [lang]: stored, [key]: outbox = [] } = await browser.storage.local.get([lang, key]);
-    return { data: stored ? withDefaults(lang, stored) : null, outbox };
+    const stored = await readStored(lang);
+    const { outbox } = await loadOutbox(lang, stored);
+    return { data: stored[lang] ? withDefaults(lang, stored[lang]) : null, outbox };
 };
 
 /** Events by item, in outbox order; grouped once, since a sync touches most items. */

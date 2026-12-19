@@ -94,7 +94,7 @@ beforeEach(() => {
                     await tick();
                     Object.assign(storage, JSON.parse(JSON.stringify(update)));
                 }),
-                remove: jest.fn(async key => { delete storage[key]; }),
+                remove: jest.fn(async keys => { [].concat(keys).forEach(k => delete storage[k]); }),
             },
         },
     };
@@ -104,6 +104,7 @@ beforeEach(() => {
 
 const store = () => require('../src/background/vocabStore.js');
 const items = () => storage.ja.items;
+const queued = () => Object.keys(storage).filter(k => k.startsWith('outbox:ja:')).sort().flatMap(k => storage[k]);
 
 test('off unless enabled with a server', async () => {
     storage.syncSettings.enabled = false;
@@ -138,7 +139,7 @@ test('first sync joins existing server items, tags a different word, uploads the
     expect(items()['方']).toMatchObject({ keys: ['person'], reading: 'かた', synced: true, origin: 'server' });
     expect(items()['猫']).toMatchObject({ synced: true, viewCount: 4, stability: 2.3065, confirmed: true });
     expect(items()['私']).toMatchObject({ synced: true, confirmed: true });
-    expect(storage['outbox:ja']).toEqual([]);
+    expect(queued()).toEqual([]);
     expect(storage.ja.sync).toMatchObject({ server: SERVER, deck: 'ja', cursor: server.seq, config: { new_allowed: 3 } });
 });
 
@@ -153,7 +154,7 @@ test('words the user chose that hit the budget are created again as explicit edi
     expect(server.items['私']).toMatchObject({ keys: ['I'], reps: 1 });
     expect(server.items).not.toHaveProperty('猫');
     expect(items()['私']).toMatchObject({ synced: true });
-    expect(storage['outbox:ja']).toEqual([]);
+    expect(queued()).toEqual([]);
 });
 
 test('a local key the server lacks is added automatically, not replacing the server\'s', async () => {
@@ -246,7 +247,7 @@ describe('auth', () => {
         server.offline = true;
         expect(await sync.syncAll()).toMatchObject({ state: 'error' });
         expect(storage.syncAuth).toBeDefined();
-        expect(storage['outbox:ja']).toHaveLength(1);
+        expect(queued()).toHaveLength(1);
         console.error.mockRestore();
     });
 

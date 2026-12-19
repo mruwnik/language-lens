@@ -64,7 +64,7 @@ test('vocabulary writes go through the background', async () => {
     const { data } = await sendMessage({ type: 'UPDATE_VOCAB', lang: 'xx', update: { words: { cat: { native: 'c' } } } });
     expect(data.words.cat).toMatchObject({ native: 'c', item: 'c' });
     const { words, ...stored } = data;
-    expect(browser.storage.local.set).toHaveBeenCalledWith({ xx: stored, 'outbox:xx': [] });
+    expect(browser.storage.local.set).toHaveBeenCalledWith({ xx: stored });
 });
 
 test('icon state reads spend across all models against the dollar cap', async () => {

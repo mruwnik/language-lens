@@ -414,7 +414,7 @@ describe('DOM Functions', () => {
             row('cat').querySelector('.retire-btn').click();
             await new Promise(resolve => setTimeout(resolve, 0));
             expect(store.ja.items['猫'].retired).toBe(false);
-            expect(store['outbox:ja'].map(e => [e.event, e.source])).toEqual([['retire', 'lens-edit'], ['restore', 'lens-edit']]);
+            expect(Object.keys(store).filter(k => k.startsWith('outbox:ja:')).sort().flatMap(k => store[k]).map(e => [e.event, e.source])).toEqual([['retire', 'lens-edit'], ['restore', 'lens-edit']]);
         });
 
         test('renders furigana as ruby over the kanji only', () => {

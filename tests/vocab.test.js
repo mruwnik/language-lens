@@ -5,7 +5,8 @@ let vocabStore;
 let storage;
 let onChanged;
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
-const outbox = () => storage['outbox:ja'] ?? [];
+const settle = async () => { for (let i = 0; i < 20; i++) await tick(); };
+const outbox = () => Object.keys(storage).filter(k => k.startsWith('outbox:ja:')).sort().flatMap(k => storage[k]);
 
 beforeEach(() => {
     jest.resetModules();
@@ -34,6 +35,10 @@ beforeEach(() => {
                 set: jest.fn(async update => {
                     await tick();
                     Object.assign(storage, JSON.parse(JSON.stringify(update)));
+                }),
+                remove: jest.fn(async keys => {
+                    await tick();
+                    [].concat(keys).forEach(k => delete storage[k]);
                 }),
             },
             onChanged: { addListener: jest.fn(fn => { onChanged = fn; }) },
@@ -141,7 +146,7 @@ test('a key also on a retired item edits the active one', async () => {
 test('"got it" is a hard, sent at once: the English was already showing', async () => {
     await vocab.loadVocab();
     vocab.recordEvents('ja', [{ item: '猫', event: 'hard' }]);
-    await tick(); await tick(); await tick(); await tick(); await tick();
+    await settle();
     expect(outbox().map(e => e.event)).toEqual(['hard']);
     expect(storage.ja.items['猫']).toMatchObject({ confirmed: true });
 });
@@ -181,7 +186,7 @@ describe('review card', () => {
         vocab.recordReview('ja', '猫', 'good');
         vocab.recordReview('ja', '食べる', 'again');
         vocab.recordReview('ja', '私', 'hover');
-        await tick(); await tick(); await tick(); await tick(); await tick();
+        await settle();
         expect(outbox().map(e => [e.item, e.event, e.source])).toEqual([['猫', 'good', 'lens-review'], ['食べる', 'again', 'lens-review']]);
         expect(storage.ja.items['猫']).toMatchObject({ confirmed: true });
     });
@@ -322,6 +327,37 @@ test('speaking alone writes nothing', async () => {
     expect(browser.storage.local.set).not.toHaveBeenCalled();
 });
 
+describe('outbox storage', () => {
+    const at = day => `2026-12-${day}T12:00:00+09:00`;
+
+    test('is kept in day shards, and a flush rewrites only its own day', async () => {
+        await vocabStore.recordEvents('ja', [{ item: '猫', event: 'recognized', ts: at(18) }]);
+        await vocabStore.recordEvents('ja', [{ item: '猫', event: 'good', ts: at(19) }]);
+        expect(storage['outboxDays:ja']).toEqual(['2026-12-18', '2026-12-19']);
+        expect(storage['outbox:ja:2026-12-18'].map(e => e.event)).toEqual(['recognized']);
+        browser.storage.local.set.mockClear();
+        await vocabStore.recordEvents('ja', [{ item: '私', event: 'good', ts: at(19) }]);
+        expect(browser.storage.local.set.mock.calls.map(([u]) => Object.keys(u).sort())).toEqual([['ja', 'outbox:ja:2026-12-19']]);
+        expect(outbox().map(e => [e.item, e.event])).toEqual([['猫', 'recognized'], ['猫', 'good'], ['私', 'good']]);
+    });
+
+    test('drained days are removed', async () => {
+        await vocabStore.recordEvents('ja', [{ item: '猫', event: 'recognized', ts: at(18) }]);
+        const sent = outbox().map(e => e.id);
+        await vocabStore.applySync('ja', { sent, response: { items: [], cursor: 1 }, sync: { server: 's', deck: 'ja', cursor: 1 } });
+        expect(storage).not.toHaveProperty(['outbox:ja:2026-12-18']);
+        expect(storage['outboxDays:ja']).toEqual([]);
+    });
+
+    test('an outbox stored under the old single key moves into shards', async () => {
+        storage['outbox:ja'] = [{ id: 'old', ts: at(17), item: '猫', event: 'good', source: 'lens' }];
+        await vocabStore.recordEvents('ja', [{ item: '猫', event: 'recognized', ts: at(18) }]);
+        expect(storage).not.toHaveProperty(['outbox:ja']);
+        expect(outbox().map(e => e.id)[0]).toBe('old');
+        expect(outbox()).toHaveLength(2);
+    });
+});
+
 describe('onVocabChanged', () => {
     const item = (extra = {}) => ({ keys: ['cat'], reading: 'ねこ', viewCount: 1, stability: 2, ...extra });
     const change = (oldItems, newItems, extra = {}) => ({
@@ -339,7 +375,7 @@ describe('onVocabChanged', () => {
 
         await onChanged(change(base, { 猫: item({ viewCount: 2, stability: 5, reps: 3 }) }), 'local');
         await onChanged({ tokenCounts: { newValue: {} } }, 'local');
-        await onChanged({ 'outbox:ja': { newValue: [] } }, 'local');
+        await onChanged({ 'outbox:ja:2026-12-19': { newValue: [] } }, 'local');
         expect(cb).not.toHaveBeenCalled();
 
         await onChanged(change(base, { 猫: item({ stability: 30, confirmed: true }) }), 'local');
@@ -348,6 +384,25 @@ describe('onVocabChanged', () => {
         await onChanged(change(base, base, { settings: { showKanji: false } }), 'local');
         expect(cb).toHaveBeenCalledTimes(4);
         expect(cb.mock.calls[0][0].lang).toBe('ja');
+    });
+
+    test('the store stamps what is displayed, so tabs compare one hash', async () => {
+        await vocabStore.updateVocab('ja', {});
+        const first = storage.ja.display;
+        expect(typeof first).toBe('string');
+        await vocabStore.recordEvents('ja', [{ item: '猫', event: 'recognized', ts: '2026-12-18T12:00:00+09:00' }]);
+        expect(storage.ja.display).toBe(first);
+        await vocabStore.updateVocab('ja', { words: { cat: { native: '猫', ruby: 'ねこ', useKanji: true } } });
+        expect(storage.ja.display).not.toBe(first);
+
+        await vocab.loadVocab();
+        const cb = jest.fn();
+        vocab.onVocabChanged(cb);
+        const same = { ja: { oldValue: { ...storage.ja, items: {} }, newValue: storage.ja } };
+        await onChanged(same, 'local');
+        expect(cb).not.toHaveBeenCalled(); // equal stamps: the items aren't compared
+        await onChanged({ ja: { oldValue: { ...storage.ja, display: 'x' }, newValue: storage.ja } }, 'local');
+        expect(cb).toHaveBeenCalledTimes(1);
     });
 
     test('migrating storage alone changes nothing displayed', async () => {
