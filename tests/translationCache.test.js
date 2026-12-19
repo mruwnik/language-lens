@@ -20,6 +20,8 @@ describe('rewriteKey', () => {
         expect(rewriteKey('I have one dog.', candidates, 0)).not.toBe(a);
         expect(rewriteKey('I have one cat.', candidates, 1)).not.toBe(a);
         expect(rewriteKey('I have one cat.', candidates, 0, { cat: { native: '猫' } })).not.toBe(a);
+        expect(rewriteKey('I have one cat.', candidates, 0, { cat: { native: '猫', ruby: 'ねこ' } }))
+            .not.toBe(rewriteKey('I have one cat.', candidates, 0, { cat: { native: '猫', ruby: 'びょう' } }));
     });
 });
 

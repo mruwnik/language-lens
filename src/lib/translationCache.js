@@ -18,7 +18,7 @@ const makeHash = str => {
  */
 export const rewriteKey = (text, candidates, grammarLevel, vocab = {}) => {
     const sig = candidates
-        .map(c => `${c.key.toLowerCase()}@${c.start}=${vocab[c.key]?.native ?? ''}`)
+        .map(c => `${c.key.toLowerCase()}@${c.start}=${vocab[c.key]?.native ?? ''}/${vocab[c.key]?.ruby ?? ''}`)
         .sort()
         .join(',');
     return `${makeHash(text)}:${makeHash(sig)}:${grammarLevel}`;
