@@ -4,6 +4,17 @@ jest.mock('../src/lib/settings.js', () => ({ shouldProcessDomain: jest.fn(async 
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const settle = () => wait(100);
+// Retries an assertion while the content script works, so slow runs (coverage) don't flake.
+const eventually = async check => {
+    for (let i = 0; i < 50; i++) {
+        try {
+            return check();
+        } catch {
+            await wait(20);
+        }
+    }
+    return check();
+};
 
 let storage;
 let storageListener;
@@ -89,13 +100,13 @@ test('replaces words end to end, falls back locally, and re-renders on vocabular
     document.body.innerHTML = '<p>I eat fish. Cats eat too.</p>';
     await start();
 
+    const p = document.querySelector('p');
+    await eventually(() => expect(visible(p)).toBe('I 食べる fish. Cats 食べる too.'));
     expect(posted[0].type).toBe('REWRITE');
     expect(posted[0].payload).toMatchObject({ lang: 'ja', grammarLevel: 0, vocab: { eat: { native: '食べる', ruby: 'たべる' } } });
-    const p = document.querySelector('p');
-    expect(visible(p)).toBe('I 食べる fish. Cats 食べる too.');
 
     await changeVocab({ fish: { native: '魚' } });
-    expect(visible(p)).toBe('I 食べる 魚. Cats 食べる too.');
+    await eventually(() => expect(visible(p)).toBe('I 食べる 魚. Cats 食べる too.'));
 });
 
 test('text far from the viewport is done when it comes near, including after vocabulary changes', async () => {
@@ -103,16 +114,18 @@ test('text far from the viewport is done when it comes near, including after voc
     const far = document.getElementById('far');
     place(far, 5000);
     await start();
+    await eventually(() => expect(visible(document.getElementById('near'))).toBe('I 食べる.'));
     expect(visible(far)).toBe('We eat fish.');
 
     await scrollTo(far);
-    expect(visible(far)).toBe('We 食べる fish.');
+    await eventually(() => expect(visible(far)).toBe('We 食べる fish.'));
 
     place(far, 5000);
     await changeVocab({ fish: { native: '魚' } });
+    await eventually(() => expect(observed.has(far)).toBe(true));
     expect(visible(far)).toBe('We eat fish.');
     await scrollTo(far);
-    expect(visible(far)).toBe('We 食べる 魚.');
+    await eventually(() => expect(visible(far)).toBe('We 食べる 魚.'));
 });
 
 test('text in a parent taller than the viewport is processed', async () => {
@@ -120,12 +133,13 @@ test('text in a parent taller than the viewport is processed', async () => {
     const tall = document.getElementById('tall');
     tall.getBoundingClientRect = () => ({ top: -3000, bottom: 9000, left: 0, right: 100 });
     await start();
-    expect(visible(tall)).toBe('I 食べる.');
+    await eventually(() => expect(visible(tall)).toBe('I 食べる.'));
 });
 
 test('roots arriving close together share one request', async () => {
     document.body.innerHTML = '<p>Nothing here.</p>';
     await start();
+    await wait(200);
     const first = document.createElement('p');
     first.textContent = 'I eat.';
     const second = document.createElement('p');
