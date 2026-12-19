@@ -18,6 +18,7 @@ const ctx = (overrides = {}) => ({
     onAsk: jest.fn(),
     onKnew: jest.fn(),
     onWrongHere: jest.fn(),
+    onReading: jest.fn(),
     onSpeak: jest.fn(),
     ...overrides,
 });
@@ -247,6 +248,30 @@ describe('DOM bookkeeping', () => {
             expect(rubyText(word.firstChild.parentNode).slice(0, 1)).toEqual(['人々/ひとびと']);
             tip.querySelector('.language-lens-speak-icon').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
             expect(c.onSpeak).toHaveBeenCalledWith('people', '人々');
+        });
+
+        test('an entry without a reading gets the segment\'s reading, and learns it from the dictionary form only', () => {
+            document.body.innerHTML = '<p>Choose. Chose.</p>';
+            const c = ctx({ words: { ...words, choose: { native: '選ぶ' } } });
+            const piece = (start, end, seg, t) => ({ start, end, segments: [{ w: 'choose', ...seg }, { t }], candidates: [{ key: 'choose', surface: 'x' }] });
+            renderNode(document.querySelector('p').firstChild, [
+                piece(0, 7, { native: '選ぶ', reading: 'えらぶ' }, '.'),
+                piece(8, 14, { native: '選んだ', reading: 'えらんだ' }, '.'),
+            ], c);
+            const [first, second] = document.querySelectorAll('.language-lens-word');
+            expect(rubyText(first)).toEqual(['選ぶ/えらぶ', '選ぶ/えらぶ']);
+            expect(rubyText(second)[0]).toBe('選んだ/えらんだ');
+            expect(c.onReading).toHaveBeenCalledTimes(1);
+            expect(c.onReading).toHaveBeenCalledWith('choose', 'えらぶ');
+        });
+
+        test('a reading with kanji in it is not learned', () => {
+            document.body.innerHTML = '<p>Choose.</p>';
+            const c = ctx({ words: { ...words, choose: { native: '選ぶ' } } });
+            renderNode(document.querySelector('p').firstChild, [
+                { start: 0, end: 7, segments: [{ w: 'choose', native: '選ぶ', reading: '選ぶ' }], candidates: [] },
+            ], c);
+            expect(c.onReading).not.toHaveBeenCalled();
         });
 
         test('the dictionary form itself has no entry line', () => {

@@ -334,6 +334,17 @@ export const onEventsRecorded = cb => {
     onRecorded = cb;
 };
 
+/**
+ * Fills a missing reading. Sent as automatic ("lens"), which the server only uses to fill an
+ * empty field; an item not on the server yet takes it with its creation.
+ */
+export const learnReading = (lang, id, reading) => write(lang, ({ data, outbox }) => {
+    if (!data || !Object.hasOwn(data.items, id) || data.items[id].reading || typeof reading !== 'string' || !reading) return false;
+    data.items[id].reading = reading;
+    if (data.items[id].synced) outbox.push({ id: uuid(), ts: isoLocal(), item: id, reading, source: 'lens' });
+    return true;
+});
+
 export const blocksKey = lang => `rewriteBlocks:${lang}`;
 export const BAD_REWRITES_KEY = 'badRewrites';
 export const MAX_BAD_REWRITES = 200;
@@ -368,6 +379,8 @@ export const handleVocabMessage = message => {
                 onRecorded(message.lang, queued);
                 return {};
             });
+        case 'LEARN_READING':
+            return learnReading(message.lang, message.item, message.reading).then(() => ({}));
         case 'MARK_BAD_REWRITE':
             return markBadRewrite(message.lang, message).then(() => ({}));
         case 'UPDATE_VOCAB':

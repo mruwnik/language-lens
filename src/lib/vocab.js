@@ -17,6 +17,7 @@ let blocked = new Set();
 const blocksKey = lang => `rewriteBlocks:${lang}`;
 const shownThisPage = new Set();
 const askedThisPage = new Set();
+const readingsLearned = new Set();
 const kanjiSeenThisPage = new Set();
 const unsavedShown = new Map(); // lang -> Map(key -> {key, kanji})
 const unsavedEvents = new Map(); // lang -> [{item, event, ts}]
@@ -139,4 +140,14 @@ export function markWrongHere(lang, key, sentence, fromLlm) {
     blocked.add(blockKey(item, sentence));
     return browser.runtime.sendMessage({ type: 'MARK_BAD_REWRITE', lang, sentence, item, native, fromLlm })
         .catch(err => console.error('Failed to save a bad rewrite:', err));
+}
+
+/** A reading for an item that has none, from a rewrite of its dictionary form. Once per item. */
+export function learnReading(lang, key, reading) {
+    if (lang !== currentLang || !Object.hasOwn(currentWords, key) || currentWords[key].ruby) return;
+    const { item } = currentWords[key];
+    if (readingsLearned.has(item)) return;
+    readingsLearned.add(item);
+    browser.runtime.sendMessage({ type: 'LEARN_READING', lang, item, reading })
+        .catch(err => console.error('Failed to save a reading:', err));
 }

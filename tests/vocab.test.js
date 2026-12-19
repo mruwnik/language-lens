@@ -127,6 +127,35 @@ test('knew it is sent at once', async () => {
     expect(storage.ja.items['猫']).toMatchObject({ confirmed: true, stability: 2.3065 });
 });
 
+describe('readings learned from rewrites', () => {
+    beforeEach(() => {
+        storage.ja.words.choose = { native: '選ぶ' };
+    });
+
+    test('fill an item without one, once, queued as an automatic fill-only edit when synced', async () => {
+        await vocabStore.updateVocab('ja', {});
+        storage.ja.items['選ぶ'].synced = true;
+        await vocab.loadVocab();
+        vocab.learnReading('ja', 'choose', 'えらぶ');
+        vocab.learnReading('ja', 'choose', 'えらぶ');
+        await vocab.flushEvents();
+        await tick(); await tick(); await tick(); await tick();
+        expect(storage.ja.items['選ぶ'].reading).toBe('えらぶ');
+        expect(outbox().map(({ item, reading, source, event }) => ({ item, reading, source, event }))).toEqual([
+            { item: '選ぶ', reading: 'えらぶ', source: 'lens', event: undefined },
+        ]);
+        expect(browser.runtime.sendMessage.mock.calls.filter(([m]) => m.type === 'LEARN_READING')).toHaveLength(1);
+    });
+
+    test('never overwrite a reading, and queue nothing for an item the server will get whole', async () => {
+        await vocabStore.learnReading('ja', '猫', 'びょう');
+        await vocabStore.learnReading('ja', '選ぶ', 'えらぶ');
+        expect(storage.ja.items['猫'].reading).toBe('ねこ');
+        expect(storage.ja.items['選ぶ'].reading).toBe('えらぶ');
+        expect(outbox()).toEqual([]);
+    });
+});
+
 describe('wrong here', () => {
     const sentence = 'It was the last time I ate there.';
 

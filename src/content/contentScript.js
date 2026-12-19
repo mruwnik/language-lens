@@ -1,7 +1,7 @@
 import '../lib/browser.js';
 import { TOOLTIP_STYLES } from './styles.js';
 import { buildMatcher } from '../lib/textProcessing.js';
-import { loadVocab, onVocabChanged, recordEvents, eligibleKeys, flushEvents, isBlocked, markWrongHere } from '../lib/vocab.js';
+import { loadVocab, onVocabChanged, recordEvents, eligibleKeys, flushEvents, isBlocked, markWrongHere, learnReading } from '../lib/vocab.js';
 import { speakWord } from '../lib/wordDisplay.js';
 import { shouldProcessDomain } from '../lib/settings.js';
 import { textHolders, takeText, releaseText, renderNode, restoreOriginals, resetProcessed, endHover } from './dom.js';
@@ -26,6 +26,7 @@ const renderContext = () => ({
     onAsk: key => recordEvents(vocab.lang, [{ key, event: 'asked' }]),
     onKnew: key => recordEvents(vocab.lang, [{ key, event: 'good' }]),
     onWrongHere: (key, sentence, fromLlm) => markWrongHere(vocab.lang, key, sentence, fromLlm),
+    onReading: (key, reading) => learnReading(vocab.lang, key, reading),
     onSpeak: (key, text) => speakWord(text, vocab.lang),
 });
 

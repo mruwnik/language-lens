@@ -2,7 +2,7 @@
 // output are untrusted.
 import { SPEAKER_ICON_PATH } from './styles.js';
 import { getDisplayParts } from '../lib/wordDisplay.js';
-import { splitSentences } from '../lib/textProcessing.js';
+import { splitSentences, isKanji } from '../lib/textProcessing.js';
 
 const CONTAINER = 'language-lens-container';
 const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'INPUT', 'SELECT', 'OPTION', 'CODE', 'PRE', 'KBD', 'SAMP']);
@@ -157,7 +157,10 @@ const tooltip = (original, entry, shown, key, sentence, ctx) => {
  */
 const wordElement = (key, original, form, sentence, ctx) => {
     const entry = ctx.words[key];
-    const reading = form.reading && form.reading !== form.native && entry.ruby ? form.reading : undefined;
+    // The segment's own reading, also when the entry has none (whether it shows is the entry's
+    // furigana rule). Only a dictionary form's reading is the entry's, so only it is learned.
+    const reading = form.reading && form.reading !== form.native ? form.reading : undefined;
+    if (reading && !entry.ruby && form.native === entry.native && ![...reading].some(isKanji)) ctx.onReading(key, reading);
     const shown = { ...entry, native: form.native, ruby: reading };
     const span = el('span', 'language-lens-word');
     span.dataset.key = key;
@@ -214,7 +217,8 @@ const fallbackElement = (piece, text, ctx) => {
 /**
  * Replaces a text node with a container holding the original text and replacement pieces
  * ({start, end, segments, candidates} or {start, end, word: {key, surface}}).
- * ctx: {words, settings, onWord(el, key), onAsk(key), onKnew(key), onWrongHere(key, sentence, fromLlm), onSpeak(key, text)}
+ * ctx: {words, settings, onWord(el, key), onAsk(key), onKnew(key), onWrongHere(key, sentence, fromLlm),
+ *   onReading(key, reading), onSpeak(key, text)}
  */
 export const renderNode = (node, pieces, ctx) => {
     const text = node.nodeValue;
