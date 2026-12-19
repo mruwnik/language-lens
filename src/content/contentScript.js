@@ -1,5 +1,5 @@
 import { TOOLTIP_STYLES } from './styles.js';
-import { debounce } from '../lib/utils.js';
+import { NEAR_VIEWPORT_MARGIN } from '../lib/utils.js';
 import { buildMatcher } from '../lib/textProcessing.js';
 import { loadVocab, onVocabChanged, recordEvents } from '../lib/vocab.js';
 import { speakWord } from '../lib/wordDisplay.js';
@@ -8,7 +8,10 @@ import { collectTextNodes, renderNode, restoreOriginals, resetProcessed } from '
 import { planNodes, piecesFor } from './pipeline.js';
 import { createSeenTracker } from './seen.js';
 
-const BLOCKS = 'p, div, article, section, main, header, footer, li, td, h1, h2, h3, h4, h5, h6';
+const COALESCE_MS = 50;
+const ADDED_DELAY_MS = 500;
+// Longer than the background can stay silent: its calls time out at 25s and wait for a slot.
+const REPLY_TIMEOUT_MS = 60000;
 
 let vocab = { lang: 'ja', words: {}, settings: {} };
 let matcher = () => [];
@@ -28,7 +31,7 @@ const renderContext = () => ({
     },
 });
 
-/** Streams rewrites from the background; resolves when done or when the port dies. */
+/** Streams rewrites from the background; resolves when done, when the port dies, or when it goes quiet. */
 const requestRewrites = (sentences, onPartial) => new Promise(resolve => {
     let port;
     try {
@@ -38,12 +41,25 @@ const requestRewrites = (sentences, onPartial) => new Promise(resolve => {
         resolve();
         return;
     }
-    port.onDisconnect.addListener(() => resolve());
+    let quiet;
+    const finish = () => {
+        clearTimeout(quiet);
+        resolve();
+    };
+    const waitForMore = () => {
+        clearTimeout(quiet);
+        quiet = setTimeout(() => {
+            port.disconnect();
+            finish();
+        }, REPLY_TIMEOUT_MS);
+    };
+    port.onDisconnect.addListener(finish);
     port.onMessage.addListener(message => {
+        waitForMore();
         if (message.type === 'PARTIAL_RESULT') onPartial(message.rewrites);
         if (message.type === 'TRANSLATION_COMPLETE') {
             port.disconnect();
-            resolve();
+            finish();
         }
     });
     const keys = new Set(sentences.flatMap(s => s.candidates.map(c => c.key)));
@@ -56,11 +72,12 @@ const requestRewrites = (sentences, onPartial) => new Promise(resolve => {
             grammarLevel: vocab.settings.grammarLevel ?? 0,
         },
     });
+    waitForMore();
 });
 
-const processRoot = async root => {
+const rewriteNodes = async nodes => {
     const gen = generation;
-    const { jobs, sentences } = planNodes(collectTextNodes(root), matcher);
+    const { jobs, sentences } = planNodes(nodes, matcher);
     if (!sentences.length) return;
 
     const rewrites = {};
@@ -84,13 +101,41 @@ const processRoot = async root => {
     renderReady(true);
 };
 
-const reprocessAll = async newVocab => {
+// Text far from the viewport waits here until it comes near.
+const nearby = new IntersectionObserver(entries => entries.forEach(entry => {
+    if (!entry.isIntersecting) return;
+    nearby.unobserve(entry.target);
+    queueRoot(entry.target);
+}), { rootMargin: NEAR_VIEWPORT_MARGIN });
+
+// Roots found close together (scrolling, feeds) go out as one request, which keeps the
+// background's batches full and the system prompt from being sent per root. The delay is
+// fixed from the first root, so a steady stream of roots can't postpone it forever.
+let queued = [];
+let flushTimer = null;
+const queueRoot = root => {
+    queued.push(...collectTextNodes(root, el => nearby.observe(el)));
+    if (!queued.length || flushTimer) return;
+    flushTimer = setTimeout(() => {
+        flushTimer = null;
+        const nodes = queued;
+        queued = [];
+        rewriteNodes(nodes);
+    }, COALESCE_MS);
+};
+
+const reprocessAll = newVocab => {
     generation++;
     vocab = newVocab;
     matcher = buildMatcher(Object.keys(vocab.words));
+    clearTimeout(flushTimer);
+    flushTimer = null;
+    queued = [];
+    nearby.disconnect();
+    seen.reset();
     restoreOriginals(document.body);
     resetProcessed();
-    await processRoot(document.body);
+    queueRoot(document.body);
 };
 
 const shouldSkip = async () => {
@@ -109,29 +154,22 @@ const initialize = async () => {
     if (document.readyState === 'loading') {
         await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve));
     }
-    await reprocessAll(await loadVocab());
+    reprocessAll(await loadVocab());
     onVocabChanged(reprocessAll);
 
-    // Content further down is picked up as its blocks approach the viewport.
-    const blocks = new IntersectionObserver(entries => entries.forEach(entry => {
-        if (!entry.isIntersecting) return;
-        blocks.unobserve(entry.target);
-        processRoot(entry.target);
-    }), { rootMargin: '100px' });
-    document.querySelectorAll(BLOCKS).forEach(el => blocks.observe(el));
-
+    // Collecting is costly, so added nodes are gathered for a while; not debounced, since
+    // pages that never stop changing would starve it.
     const added = new Set();
-    const processAdded = debounce(() => {
-        const roots = [...added].filter(n => n.isConnected);
-        added.clear();
-        roots.forEach(root => {
-            if (root.nodeType === Node.ELEMENT_NODE) blocks.observe(root);
-            processRoot(root);
-        });
-    }, 500);
+    let addedTimer = null;
     new MutationObserver(mutations => {
         mutations.forEach(m => m.addedNodes.forEach(node => added.add(node)));
-        if (added.size) processAdded();
+        if (!added.size || addedTimer) return;
+        addedTimer = setTimeout(() => {
+            addedTimer = null;
+            const roots = [...added].filter(n => n.isConnected);
+            added.clear();
+            roots.forEach(queueRoot);
+        }, ADDED_DELAY_MS);
     }).observe(document.body, { childList: true, subtree: true });
 };
 

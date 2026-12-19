@@ -7,16 +7,15 @@ export const debounce = (fn, ms) => {
     };
 };
 
-// DOM utilities
-export const isVisible = node => {
-    if (!node?.parentElement) return false;
-    const rect = node.parentElement.getBoundingClientRect();
+// Within a viewport of the visible area, matching the content script's observer margin.
+export const NEAR_VIEWPORT_MARGIN = '100%';
+
+export const isNearViewport = el => {
+    const rect = el.getBoundingClientRect();
     return (
-        rect.top >= -window.innerHeight &&
-        rect.bottom <= window.innerHeight * 2 &&
-        rect.left >= -window.innerWidth &&
-        rect.right <= window.innerWidth * 2 &&
-        getComputedStyle(node.parentElement).display !== 'none' &&
-        getComputedStyle(node.parentElement).visibility !== 'hidden'
+        rect.bottom >= -window.innerHeight &&
+        rect.top <= window.innerHeight * 2 &&
+        rect.right >= -window.innerWidth &&
+        rect.left <= window.innerWidth * 2
     );
-}; 
+};

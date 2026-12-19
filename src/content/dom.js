@@ -1,7 +1,7 @@
 // Everything inserted into pages is built with DOM APIs and textContent: page text and LLM
 // output are untrusted.
 import { SPEAKER_ICON_PATH } from './styles.js';
-import { isVisible } from '../lib/utils.js';
+import { isNearViewport } from '../lib/utils.js';
 import { getDisplayParts } from '../lib/wordDisplay.js';
 
 const CONTAINER = 'language-lens-container';
@@ -20,27 +20,35 @@ const skipElement = el =>
     || el.classList.contains(CONTAINER)
     || (el.hasAttribute('contenteditable') && el.getAttribute('contenteditable') !== 'false');
 
-/** Unprocessed, visible text nodes under root; returned nodes are marked processed. */
-export const collectTextNodes = root => {
+/**
+ * Unprocessed text nodes under root that are near the viewport; returned nodes are marked
+ * processed. Elements holding text that is far away or not displayed go to `defer(el)`,
+ * to be collected again once they come near.
+ */
+export const collectTextNodes = (root, defer = () => {}) => {
     // Roots can be nodes added later deep inside editors or code blocks.
     for (let el = root?.nodeType === Node.TEXT_NODE ? root.parentElement : root; el; el = el.parentElement) {
         if (skipElement(el)) return [];
     }
-    return root ? collect(root, []) : [];
+    return root ? collect(root, [], defer) : [];
 };
 
-const collect = (root, nodes) => {
+const collect = (root, nodes, defer) => {
     if (processed.has(root)) return nodes;
     if (root.nodeType === Node.TEXT_NODE) {
-        if (root.nodeValue.trim() && isVisible(root)) {
+        if (!root.nodeValue.trim() || !root.parentElement) return nodes;
+        if (isNearViewport(root.parentElement)) {
             nodes.push(root);
             processed.add(root);
+        } else {
+            defer(root.parentElement);
         }
     } else if (root.nodeType === Node.ELEMENT_NODE) {
         if (skipElement(root)) return nodes;
         const style = getComputedStyle(root);
-        if (style.display === 'none' || style.visibility === 'hidden') return nodes;
-        root.childNodes.forEach(child => collect(child, nodes));
+        // Hidden-but-laid-out elements would intersect at once and loop, so only wait on display.
+        if (style.display === 'none') defer(root);
+        else if (style.visibility !== 'hidden') root.childNodes.forEach(child => collect(child, nodes, defer));
     }
     return nodes;
 };
