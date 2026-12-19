@@ -612,6 +612,26 @@
     .save-btn:hover {
       background: #218838;
     }
+    .word-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    .action-btn {
+      background: #6c757d;
+      color: white;
+      border: none;
+      padding: 6px 12px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 13px;
+      flex: 1;
+    }
+
+    .action-btn:hover {
+      background: #5a6268;
+    }
   </style>
 </head>
 <body>
@@ -734,6 +754,10 @@
     <h2>Known Words</h2>
     <div class="search-container">
       <input type="text" id="wordSearch" placeholder="Search words..." />
+      <div class="word-actions">
+        <button id="exportWords" class="action-btn">Export Words</button>
+        <button id="importWords" class="action-btn">Import Words</button>
+      </div>
     </div>
     <div class="word-list">
       <div class="word-item word-header">

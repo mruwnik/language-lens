@@ -24,6 +24,9 @@ export const MESSAGES = {
   NO_WORD_TO_SUGGEST: "Please enter an English word first!",
   SUGGESTION_ERROR: "Error getting suggestions. Please try again.",
   TOKEN_LIMIT_ERROR: "Token limit exceeded. Please try again later or adjust your limits.",
+  IMPORT_ERROR: "Error importing words. Please check the file format.",
+  IMPORT_SUCCESS: "Words imported successfully!",
+  EXPORT_ERROR: "Error exporting words.",
 };
 
 const KANJI_REGEX = /[\u4e00-\u9faf]/;
@@ -815,6 +818,31 @@ async function handleSuggestWords(currentLang, currentLangData) {
   }
 }
 
+// Export/Import functions
+export const exportWords = async (currentLang, currentLangData) => {
+  try {
+    const exportData = {
+      language: currentLang,
+      words: currentLangData.words,
+      settings: currentLangData.settings,
+      exportDate: new Date().toISOString(),
+    };
+
+    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `language-lens-words-${currentLang}-${new Date().toISOString().split('T')[0]}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    console.error('Export error:', error);
+    alert(MESSAGES.EXPORT_ERROR);
+  }
+};
+
 // Main setup
 document.addEventListener("DOMContentLoaded", async () => {
   const elements = {
@@ -835,7 +863,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     domainMode: document.getElementById("domainMode"),
     domainList: document.getElementById("domainList"),
     dailyTokenLimit: document.getElementById("dailyTokenLimit"),
-    monthlyTokenLimit: document.getElementById("monthlyTokenLimit")
+    monthlyTokenLimit: document.getElementById("monthlyTokenLimit"),
+    exportWords: document.getElementById("exportWords"),
+    importWords: document.getElementById("importWords"),
   };
 
   // Initialize LLM settings
@@ -977,6 +1007,15 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (settings?.llmModel) {
     await updateTokenHistogram(settings.llmModel, 7);
   }
+
+  // Add export/import handlers
+  elements.exportWords.addEventListener("click", () => 
+    exportWords(currentLang, currentLangData)
+  );
+
+  elements.importWords.addEventListener("click", () => 
+    browser.runtime.openOptionsPage()
+  );
 
   // Initial setup
   updateFormPlaceholders(
