@@ -178,6 +178,18 @@ details.card > :not(summary) { padding: var(--s4); }
   gap: var(--s3);
 }
 
+.money-input { position: relative; }
+.money-input::before {
+  content: "$";
+  position: absolute;
+  left: var(--s3);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.money-input input[type="number"] { padding-left: 24px; }
+
 .model-row, .button-row {
   display: flex;
   gap: var(--s2);

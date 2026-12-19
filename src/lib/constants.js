@@ -20,6 +20,8 @@ export const FALLBACK_MODELS = {
   [LLM_PROVIDERS.ANTHROPIC]: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5']
 };
 
+export const DEFAULT_COST_LIMITS = { daily: 1, monthly: 10 };
+
 // USD per million tokens, from Anthropic's model docs. Models missing here show tokens only;
 // OpenAI and Google prices are left out until checked against their price pages.
 // Haiku 5.5 costs 5x more on prompts over 100K tokens, which this extension never sends.

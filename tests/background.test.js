@@ -27,7 +27,7 @@ global.browser = {
 };
 
 const { loadLlmSettings } = require('../src/lib/settings.js');
-loadLlmSettings.mockResolvedValue({ llmProvider: 'openai', llmModel: 'gpt-x', apiKey: 'k', dailyTokenLimit: 100 });
+loadLlmSettings.mockResolvedValue({ llmProvider: 'anthropic', llmModel: 'claude-haiku-5-5', apiKey: 'k', dailyCostLimit: 1 });
 require('../src/background/background.js');
 
 const sendMessage = message => new Promise(resolve => {
@@ -67,11 +67,14 @@ test('vocabulary writes go through the background', async () => {
     expect(browser.storage.local.set).toHaveBeenCalledWith({ xx: stored, 'outbox:xx': [] });
 });
 
-test('icon state reads token usage for the configured llmModel', async () => {
+test('icon state reads spend across all models against the dollar cap', async () => {
     const today = new Date().toISOString().split('T')[0];
-    browser.storage.local.get.mockResolvedValue({ tokenCounts: { 'gpt-x': { input: { [today]: 90 }, output: { [today]: 0 } } } });
+    browser.storage.local.get.mockResolvedValue({ tokenCounts: {
+        'claude-haiku-5-5': { input: { [today]: 1e6 }, output: { [today]: 0 } },
+        'claude-opus-5-5': { input: {}, output: { [today]: 40e3 } },
+    } });
     await sendMessage({ type: 'SETTINGS_UPDATED' });
-    expect(browser.action.setTitle).toHaveBeenLastCalledWith({ title: 'Approaching daily token limit (90%)' });
+    expect(browser.action.setTitle).toHaveBeenLastCalledWith({ title: 'Approaching daily spending cap (90%)' });
 });
 
 test('rewrites stream over a port', async () => {

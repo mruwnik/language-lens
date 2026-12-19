@@ -1,6 +1,6 @@
 import '../lib/browser.js';
 import { loadLlmSettings, repairSavedModels } from '../lib/settings.js';
-import { getTokenUsage, getDateKey, getMonthStartKey } from '../lib/tokenCounter.js';
+import { spendingLimits } from '../lib/tokenCounter.js';
 import { loadCache } from '../lib/translationCache.js';
 import { handleRewrite, handleRequestNewWords, llmConfigured } from './rewriter.js';
 import { handleVocabMessage, onEventsRecorded } from './vocabStore.js';
@@ -29,7 +29,7 @@ const ICONS = {
 };
 
 
-// Update extension icon based on API key and token limits
+// Update extension icon based on API key and spending limits
 async function updateExtensionIcon() {
   const settings = await loadLlmSettings();
   if (!llmConfigured(settings)) {
@@ -38,49 +38,22 @@ async function updateExtensionIcon() {
     return;
   }
 
-  // Check token limits if they're set
-  if (settings.dailyTokenLimit || settings.monthlyTokenLimit) {
-    const today = getDateKey();
-    const monthStart = getMonthStartKey();
-    const todayUsage = await getTokenUsage(settings.llmModel, today, today);
-    const monthUsage = await getTokenUsage(settings.llmModel, monthStart, today);
-
-    const todayTotal = todayUsage.input + todayUsage.output;
-    const monthTotal = monthUsage.input + monthUsage.output;
-
-    let iconState = 'normal';
-    let title = 'Language Lens';
-
-    // Check daily limit
-    if (settings.dailyTokenLimit > 0) {
-      const dailyPercentage = (todayTotal / settings.dailyTokenLimit) * 100;
-      if (dailyPercentage >= 100) {
-        iconState = 'danger';
-        title = `Daily token limit exceeded (${Math.round(dailyPercentage)}%)`;
-      } else if (dailyPercentage >= 80) {
-        iconState = 'warning';
-        title = `Approaching daily token limit (${Math.round(dailyPercentage)}%)`;
-      }
+  let iconState = 'normal';
+  let title = 'Language Lens';
+  const severity = { normal: 0, warning: 1, danger: 2 };
+  for (const { name, unit, used, limit } of await spendingLimits(settings)) {
+    const percentage = Math.round((used / limit) * 100);
+    const cap = unit === 'usd' ? 'spending cap' : 'token limit';
+    const [state, text] = percentage >= 100 ? ['danger', `${name} ${cap} exceeded`]
+      : percentage >= 80 ? ['warning', `Approaching ${name.toLowerCase()} ${cap}`]
+      : ['normal', ''];
+    if (severity[state] > severity[iconState]) {
+      iconState = state;
+      title = `${text} (${percentage}%)`;
     }
-
-    // Check monthly limit - only update if more severe than daily
-    if (settings.monthlyTokenLimit > 0) {
-      const monthlyPercentage = (monthTotal / settings.monthlyTokenLimit) * 100;
-      if (monthlyPercentage >= 100 && iconState !== 'danger') {
-        iconState = 'danger';
-        title = `Monthly token limit exceeded (${Math.round(monthlyPercentage)}%)`;
-      } else if (monthlyPercentage >= 80 && iconState === 'normal') {
-        iconState = 'warning';
-        title = `Approaching monthly token limit (${Math.round(monthlyPercentage)}%)`;
-      }
-    }
-
-    await browser.action.setIcon({ path: ICONS[iconState] });
-    await browser.action.setTitle({ title });
-  } else {
-    await browser.action.setIcon({ path: ICONS.normal });
-    await browser.action.setTitle({ title: 'Language Lens' });
   }
+  await browser.action.setIcon({ path: ICONS[iconState] });
+  await browser.action.setTitle({ title });
 }
 
 const handleMessage = async request => {

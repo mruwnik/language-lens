@@ -70,7 +70,7 @@ const rewriteBatch = async (batch, { vocab, lang, level, settings }, signal) => 
     const system = rewriteSystemPrompt(level);
     const prompt = buildRewritePrompt(batch, vocab, lang);
     const limit = await reserveTokens(
-        settings.llmModel,
+        settings,
         estimateTokens(system.length + prompt.length),
         estimateTokens(prompt.length * 2)
     );
@@ -264,7 +264,7 @@ export async function handleRequestNewWords({ currentWords = [], language }) {
 
         const prompt = buildNewWordsPrompt(currentWords, language);
         const limit = await reserveTokens(
-            model,
+            { ...settings, llmModel: model },
             estimateTokens(prompt.length + NEW_WORDS_SYSTEM_PROMPT.length),
             estimateTokens(prompt.length / 2)
         );

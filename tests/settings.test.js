@@ -69,8 +69,10 @@ describe('loadLlmSettings', () => {
         expect(settings).toMatchObject({
             llmProvider: 'openai',
             baseUrl: 'http://localhost:5000',
-            dailyTokenLimit: 0,
-            monthlyTokenLimit: 0,
+            dailyCostLimit: 1,
+            monthlyCostLimit: 10,
+            dailyUnpricedTokenLimit: 0,
+            monthlyUnpricedTokenLimit: 0,
             domainMode: 'blacklist',
             domainList: [],
         });

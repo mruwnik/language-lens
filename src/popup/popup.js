@@ -10,8 +10,8 @@ import {
   saveLlmSettings,
   loadKey
 } from "../lib/settings.js";
-import { LLM_PROVIDERS } from "../lib/constants.js";
-import { loadTokenCounts, getDateKey, getMonthStartKey } from "../lib/tokenCounter.js";
+import { LLM_PROVIDERS, MODEL_PRICES } from "../lib/constants.js";
+import { loadTokenCounts, spendingLimits, formatLimitAmount, getDateKey } from "../lib/tokenCounter.js";
 import { formatTooltip, getDisplayParts, rubySegments, speakWord } from "../lib/wordDisplay.js";
 import { debounce } from "../lib/utils.js";
 import { dailyUsage, formatCost, formatTokens } from "../lib/usage.js";
@@ -315,7 +315,7 @@ export const normalizeBaseUrl = (value) => {
 };
 
 // Not toFixed: number inputs show its trailing zeros, e.g. "1.0000".
-const asMillions = (tokens) => String(Number((tokens / 1_000_000).toFixed(4)));
+const asMillions = (tokens) => (tokens ? String(Number((tokens / 1_000_000).toFixed(4))) : "");
 
 async function initializeLlmSettings(elements, onModelChange) {
   const settings = await loadLlmSettings();
@@ -326,12 +326,10 @@ async function initializeLlmSettings(elements, onModelChange) {
   if (!settings.apiKey && settings.llmProvider !== LLM_PROVIDERS.OPENWEBUI) {
     elements.LLMDetails.open = true;
   }
-  if (settings.dailyTokenLimit) {
-    elements.dailyTokenLimit.value = asMillions(settings.dailyTokenLimit);
-  }
-  if (settings.monthlyTokenLimit) {
-    elements.monthlyTokenLimit.value = asMillions(settings.monthlyTokenLimit);
-  }
+  elements.dailyCostLimit.value = settings.dailyCostLimit || "";
+  elements.monthlyCostLimit.value = settings.monthlyCostLimit || "";
+  elements.dailyUnpricedTokenLimit.value = asMillions(settings.dailyUnpricedTokenLimit);
+  elements.monthlyUnpricedTokenLimit.value = asMillions(settings.monthlyUnpricedTokenLimit);
   elements.domainMode.value = settings.domainMode;
   elements.domainList.value = settings.domainList.join("\n");
 
@@ -393,15 +391,19 @@ async function initializeLlmSettings(elements, onModelChange) {
     });
   });
 
-  const saveTokenLimits = debounce(async () => {
+  // Empty saves 0, which is no limit; only an unset cap takes the default.
+  const saveLimits = debounce(async () => {
     await saveLlmSettings({
-      dailyTokenLimit: parseFloat(elements.dailyTokenLimit.value) * 1_000_000 || 0,
-      monthlyTokenLimit: parseFloat(elements.monthlyTokenLimit.value) * 1_000_000 || 0,
+      dailyCostLimit: parseFloat(elements.dailyCostLimit.value) || 0,
+      monthlyCostLimit: parseFloat(elements.monthlyCostLimit.value) || 0,
+      dailyUnpricedTokenLimit: parseFloat(elements.dailyUnpricedTokenLimit.value) * 1_000_000 || 0,
+      monthlyUnpricedTokenLimit: parseFloat(elements.monthlyUnpricedTokenLimit.value) * 1_000_000 || 0,
     });
     notifySettingsChanged();
+    onModelChange(elements.llmModel.value);
   }, 500);
-  elements.dailyTokenLimit.addEventListener("input", saveTokenLimits);
-  elements.monthlyTokenLimit.addEventListener("input", saveTokenLimits);
+  [elements.dailyCostLimit, elements.monthlyCostLimit, elements.dailyUnpricedTokenLimit, elements.monthlyUnpricedTokenLimit]
+    .forEach(input => input.addEventListener("input", saveLimits));
 
   const saveDomainSettings = debounce(async () => {
     await saveLlmSettings({
@@ -440,28 +442,32 @@ function getLimitClass(percentage) {
   return "ok";
 }
 
-async function updateLimitIndicators(todayTotal, monthTotal) {
-  const settings = await loadLlmSettings();
-  const limits = [
-    { name: "Daily", limit: settings.dailyTokenLimit, used: todayTotal, indicator: "dailyLimitIndicator" },
-    { name: "Monthly", limit: settings.monthlyTokenLimit, used: monthTotal, indicator: "monthlyLimitIndicator" },
-  ];
+// Which caps apply depends on the model: dollars if it has a price, tokens if not, none if free.
+const showLimitFields = ({ llmProvider, llmModel }) => {
+  const free = llmProvider === LLM_PROVIDERS.OPENWEBUI;
+  document.getElementById("costLimitGroup").hidden = free;
+  document.getElementById("unpricedLimitGroup").hidden = free || Boolean(MODEL_PRICES[llmModel]);
+};
+
+async function updateLimitIndicators(model) {
+  const { llmProvider } = await loadLlmSettings();
+  showLimitFields({ llmProvider, llmModel: model });
+  const limits = await spendingLimits({ llmProvider, llmModel: model });
+  const indicators = { Daily: "dailyLimitIndicator", Monthly: "monthlyLimitIndicator" };
+  Object.values(indicators).forEach(id => { document.getElementById(id).textContent = ""; });
 
   const alerts = [];
-  limits.forEach(({ name, limit, used, indicator }) => {
-    const indicatorEl = document.getElementById(indicator);
-    if (!(limit > 0)) {
-      indicatorEl.textContent = "";
-      return;
-    }
-    const percentage = (used / limit) * 100;
-    indicatorEl.textContent = `${name} limit ${Math.round(percentage)}%`;
+  limits.forEach(({ name, unit, used, limit }) => {
+    const percentage = Math.round((used / limit) * 100);
+    const amounts = `${formatLimitAmount(unit, used)} / ${formatLimitAmount(unit, limit)}${unit === "usd" ? "" : " tokens"}`;
+    const indicatorEl = document.getElementById(indicators[name]);
+    indicatorEl.textContent = `${name} ${amounts} (${percentage}%)`;
     indicatorEl.className = "limit-indicator " + getLimitClass(percentage);
     if (percentage >= 80) {
       const type = getLimitClass(percentage);
       alerts.push(el("div", { className: `limit-alert ${type}` },
         el("span", { className: "limit-alert-icon", textContent: type === "danger" ? "⚠️" : "⚡" }),
-        `${name} token usage: ${Math.round(percentage)}% of ${formatTokens(limit)}`));
+        `${name} ${unit === "usd" ? "spending" : "tokens"}: ${amounts} (${percentage}%)`));
     }
   });
   document.getElementById("limitAlerts").replaceChildren(...alerts);
@@ -528,12 +534,7 @@ async function updateTokenHistogram(model, days = 7) {
       outputBar, inputBar, el("div", { className: "histogram-label", textContent: formatDate(day.date) })));
   });
 
-  // Limits apply per model, and the month total must not depend on the selected range.
-  const modelData = counts[model] || { input: {}, output: {} };
-  const used = (date) => (modelData.input?.[date] || 0) + (modelData.output?.[date] || 0);
-  const monthTotal = getLastNDays(31).filter(date => date >= getMonthStartKey())
-    .reduce((t, date) => t + used(date), 0);
-  await updateLimitIndicators(used(getDateKey()), monthTotal);
+  await updateLimitIndicators(model);
 }
 
 // ---- Suggestions ----
@@ -749,8 +750,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     apiKey: byId("apiKey"),
     domainMode: byId("domainMode"),
     domainList: byId("domainList"),
-    dailyTokenLimit: byId("dailyTokenLimit"),
-    monthlyTokenLimit: byId("monthlyTokenLimit"),
+    dailyCostLimit: byId("dailyCostLimit"),
+    monthlyCostLimit: byId("monthlyCostLimit"),
+    dailyUnpricedTokenLimit: byId("dailyUnpricedTokenLimit"),
+    monthlyUnpricedTokenLimit: byId("monthlyUnpricedTokenLimit"),
     exportWords: byId("exportWords"),
     importWords: byId("importWords"),
     importFile: byId("importFile"),

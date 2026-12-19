@@ -314,7 +314,7 @@ test('batches stay small', async () => {
 });
 
 test('concurrent requests cannot together overshoot the token limit', async () => {
-    loadLlmSettings.mockResolvedValue({ llmProvider: 'anthropic', llmModel: 'claude-haiku-5-5', apiKey: 'k', dailyTokenLimit: 800 });
+    loadLlmSettings.mockResolvedValue({ llmProvider: 'openai', llmModel: 'gpt-x', apiKey: 'k', dailyUnpricedTokenLimit: 800 });
     callLlm.mockImplementation(async () => {
         await new Promise(resolve => setTimeout(resolve, 5));
         return '{"sentences": []}';

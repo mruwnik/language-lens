@@ -127,17 +127,33 @@
         <span class="setting-help">Suggestions are rare, so a stronger model is affordable here.</span>
       </div>
 
-      <div class="field-pair">
-        <div class="setting-group">
-          <label for="dailyTokenLimit">Daily token limit (millions)</label>
-          <input type="number" id="dailyTokenLimit" placeholder="No limit" min="0" step="0.0001" />
+      <div id="costLimitGroup" class="stack">
+        <div class="field-pair">
+          <div class="setting-group">
+            <label for="dailyCostLimit">Daily spending cap</label>
+            <div class="money-input"><input type="number" id="dailyCostLimit" placeholder="No limit" min="0" step="0.01" /></div>
+          </div>
+          <div class="setting-group">
+            <label for="monthlyCostLimit">Monthly spending cap</label>
+            <div class="money-input"><input type="number" id="monthlyCostLimit" placeholder="No limit" min="0" step="0.01" /></div>
+          </div>
         </div>
-        <div class="setting-group">
-          <label for="monthlyTokenLimit">Monthly token limit (millions)</label>
-          <input type="number" id="monthlyTokenLimit" placeholder="No limit" min="0" step="0.0001" />
-        </div>
+        <span class="setting-help">Spending caps in USD, across all models. Defaults are $1 a day and $10 a month. Leave empty for no limit.</span>
       </div>
-      <span class="setting-help">Total tokens in millions (1.5 = 1.5M tokens). Leave empty for no limit.</span>
+
+      <div id="unpricedLimitGroup" class="stack" hidden>
+        <div class="field-pair">
+          <div class="setting-group">
+            <label for="dailyUnpricedTokenLimit">Daily token limit (millions)</label>
+            <input type="number" id="dailyUnpricedTokenLimit" placeholder="No limit" min="0" step="0.1" />
+          </div>
+          <div class="setting-group">
+            <label for="monthlyUnpricedTokenLimit">Monthly token limit (millions)</label>
+            <input type="number" id="monthlyUnpricedTokenLimit" placeholder="No limit" min="0" step="0.1" />
+          </div>
+        </div>
+        <span class="setting-help">This model has no known price, so the spending caps can't bound it; these cap its tokens instead. Leave empty for no limit.</span>
+      </div>
     </div>
   </details>
 

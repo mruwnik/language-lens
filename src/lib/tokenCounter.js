@@ -1,4 +1,6 @@
 import { loadLlmSettings } from "../lib/settings.js";
+import { LLM_PROVIDERS, MODEL_PRICES } from "./constants.js";
+import { formatCost, formatTokens, usageBetween } from "./usage.js";
 
 /**
  * Get token count for a string based on model
@@ -63,40 +65,6 @@ async function applyTokenCount(model, inputTokens, outputTokens, provider) {
 }
 
 /**
- * Get token usage for a specific date range
- */
-export async function getTokenUsage(model, startDate, endDate) {
-  const counts = await loadTokenCounts();
-  if (!counts[model]) return { input: 0, output: 0 };
-
-  const modelCounts = counts[model];
-  let inputTotal = 0;
-  let outputTotal = 0;
-
-  Object.entries(modelCounts.input).forEach(([date, count]) => {
-    if (date >= startDate && date <= endDate) {
-      inputTotal += count;
-    }
-  });
-
-  Object.entries(modelCounts.output).forEach(([date, count]) => {
-    if (date >= startDate && date <= endDate) {
-      outputTotal += count;
-    }
-  });
-
-  return { input: inputTotal, output: outputTotal };
-}
-
-/**
- * Get total token usage for today
- */
-export async function getTodayTokenUsage(model) {
-  const today = getDateKey();
-  return getTokenUsage(model, today, today);
-}
-
-/**
  * Track tokens for an API call
  * @param {string} model - The model name
  * @param {string} prompt - The user prompt
@@ -115,37 +83,65 @@ export async function trackTokens(model, prompt, systemPrompt, response, actualC
   return { inputTokens, outputTokens };
 }
 
-// Estimates for calls in flight, which are not in the stored counts yet.
-const reserved = new Map();
+const LIMITS = [['Daily', 'daily', getDateKey], ['Monthly', 'monthly', getMonthStartKey]];
 
 /**
- * Checks the limits counting calls in flight and, if allowed, reserves the estimate until
+ * The caps that apply to calls to `llmModel`, with what has been used so far, summed over all
+ * models: USD for a model with a price, else tokens of unpriced models. Self-hosted is free.
+ * @returns {Promise<{name: string, unit: 'usd'|'tokens', used: number, limit: number}[]>}
+ */
+export async function spendingLimits({ llmProvider, llmModel }) {
+  if (llmProvider === LLM_PROVIDERS.OPENWEBUI) return [];
+  const settings = await loadLlmSettings();
+  const counts = await loadTokenCounts();
+  const priced = Boolean(MODEL_PRICES[llmModel]);
+  return LIMITS.map(([name, period, start]) => {
+    const usage = usageBetween(counts, start(), getDateKey(), llmModel);
+    return priced
+      ? { name, unit: 'usd', used: usage.cost, limit: settings[`${period}CostLimit`] }
+      : { name, unit: 'tokens', used: usage.unpriced, limit: settings[`${period}UnpricedTokenLimit`] };
+  }).filter(({ limit }) => limit > 0);
+}
+
+export const formatLimitAmount = (unit, amount) => {
+  if (unit !== 'usd') return formatTokens(amount);
+  return Number.isInteger(amount) ? `$${amount}` : formatCost(amount);
+};
+
+// Estimates for calls in flight, which are not in the stored counts yet, per unit.
+const reserved = { usd: 0, tokens: 0 };
+
+/**
+ * Checks the caps counting calls in flight and, if allowed, reserves the estimate until
  * `release()`, which callers must call once the call is over (it has tracked its real usage).
  * @returns {Promise<{allowed: boolean, reason?: string, release: () => void}>}
  */
-export function reserveTokens(model, inputTokens, outputTokens) {
+export function reserveTokens({ llmProvider, llmModel }, inputTokens, outputTokens) {
   return serially(async () => {
-    const settings = await loadLlmSettings();
-    const estimate = inputTokens + outputTokens;
-    const inFlight = reserved.get(model) ?? 0;
-    const limits = [
-      ['Daily', settings.dailyTokenLimit, getDateKey()],
-      ['Monthly', settings.monthlyTokenLimit, getMonthStartKey()],
-    ];
-    for (const [name, limit, start] of limits) {
-      if (!(limit > 0)) continue;
-      const usage = await getTokenUsage(model, start, getDateKey());
-      const total = usage.input + usage.output + inFlight;
+    const limits = await spendingLimits({ llmProvider, llmModel });
+    if (!limits.length) return { allowed: true, release: () => {} };
+    const price = MODEL_PRICES[llmModel];
+    const unit = price ? 'usd' : 'tokens';
+    const estimate = price
+      ? (inputTokens * price.input + outputTokens * price.output) / 1e6
+      : inputTokens + outputTokens;
+    for (const { name, used, limit } of limits) {
+      const total = used + reserved[unit];
       if (total + estimate > limit) {
-        return { allowed: false, reason: `${name} token limit of ${limit} would be exceeded. Current usage: ${total}`, release: () => {} };
+        const what = unit === 'usd' ? 'spending cap' : 'token limit for unpriced models';
+        return {
+          allowed: false,
+          reason: `${name} ${what} of ${formatLimitAmount(unit, limit)} would be exceeded. Used: ${formatLimitAmount(unit, total)}`,
+          release: () => {},
+        };
       }
     }
-    reserved.set(model, inFlight + estimate);
+    reserved[unit] += estimate;
     let released = false;
     const release = () => {
       if (released) return;
       released = true;
-      reserved.set(model, reserved.get(model) - estimate);
+      reserved[unit] -= estimate;
     };
     return { allowed: true, release };
   });

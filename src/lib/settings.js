@@ -3,7 +3,8 @@ import {
   DEFAULT_PROVIDER,
   DEFAULT_MODELS,
   DEFAULT_OPENWEBUI_URL,
-  FALLBACK_MODELS
+  FALLBACK_MODELS,
+  DEFAULT_COST_LIMITS
 } from './constants.js';
 
 const MODEL_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -25,8 +26,10 @@ export async function loadLlmSettings() {
     'googleApiKey',
     'openwebuiApiKey',
     'openwebuiBaseUrl',
-    'dailyTokenLimit',
-    'monthlyTokenLimit',
+    'dailyCostLimit',
+    'monthlyCostLimit',
+    'dailyUnpricedTokenLimit',
+    'monthlyUnpricedTokenLimit',
     'domainMode',
     'domainList'
   ]);
@@ -38,8 +41,12 @@ export async function loadLlmSettings() {
     suggestionModel: data.suggestionModel || llmModel,
     apiKey: data[`${llmProvider}ApiKey`],
     baseUrl: data.openwebuiBaseUrl || DEFAULT_OPENWEBUI_URL,
-    dailyTokenLimit: data.dailyTokenLimit || 0,
-    monthlyTokenLimit: data.monthlyTokenLimit || 0,
+    // USD; 0 is no limit, unset is the default.
+    dailyCostLimit: data.dailyCostLimit ?? DEFAULT_COST_LIMITS.daily,
+    monthlyCostLimit: data.monthlyCostLimit ?? DEFAULT_COST_LIMITS.monthly,
+    // Tokens, for models with no known price.
+    dailyUnpricedTokenLimit: data.dailyUnpricedTokenLimit || 0,
+    monthlyUnpricedTokenLimit: data.monthlyUnpricedTokenLimit || 0,
     domainMode: data.domainMode || 'blacklist',
     domainList: data.domainList || []
   };
