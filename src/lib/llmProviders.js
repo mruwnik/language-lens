@@ -8,7 +8,15 @@ const apiError = async (provider, response) => {
     const detail = body?.error?.message
         ?? (typeof body?.error === 'string' ? body.error : null)
         ?? (body ? JSON.stringify(body) : response.statusText);
-    return new Error(`${provider} API error ${response.status}: ${detail}`);
+    const err = new Error(`${provider} API error ${response.status}: ${detail}`);
+    // Anything else (bad key, model or request) fails the same way again.
+    err.retryable = response.status === 429 || response.status >= 500;
+    const retryAfter = response.headers.get('retry-after');
+    if (retryAfter) {
+        const ms = Number.isFinite(Number(retryAfter)) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
+        if (ms >= 0) err.retryAfterMs = ms;
+    }
+    return err;
 };
 
 // Under Chrome's 30s limit for a service worker waiting on a fetch.
@@ -32,6 +40,10 @@ const postJson = async (provider, url, headers, body, signal) => {
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify(body),
         signal: timeoutOr(signal),
+    }).catch(err => {
+        // fetch rejects with a TypeError when the network fails.
+        if (err instanceof TypeError) err.retryable = true;
+        throw err;
     });
     if (!response.ok) throw await apiError(provider, response);
     return response.json();
@@ -73,12 +85,10 @@ async function callAnthropic({ apiKey, llmModel }, { system, prompt, schema, sig
             },
         } : {}),
     }, signal);
-    if (data.stop_reason === 'refusal' || data.stop_reason === 'max_tokens') {
-        throw new Error(`anthropic response stopped: ${data.stop_reason}`);
-    }
     return {
         text: data.content?.find(block => block.type === 'text')?.text ?? '',
         usage: data.usage && { inputTokens: data.usage.input_tokens, outputTokens: data.usage.output_tokens },
+        stopped: ['refusal', 'max_tokens'].includes(data.stop_reason) && `anthropic response stopped: ${data.stop_reason}`,
     };
 }
 
@@ -124,7 +134,9 @@ export async function callLlm(settings, request) {
         default:
             throw new Error(`Unsupported LLM provider: ${llmProvider}`);
     }
+    // Cut-off replies are billed too, so they count before they fail.
     await trackTokens(settings.llmModel, request.prompt, request.system, result.text, result.usage);
+    if (result.stopped) throw new Error(result.stopped);
     return result.text;
 }
 

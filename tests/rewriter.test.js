@@ -63,6 +63,8 @@ beforeEach(() => {
     callLlm.mockReset();
 });
 
+afterEach(() => jest.useRealTimers());
+
 test('without an API key every sentence falls back to local replacement', async () => {
     loadLlmSettings.mockResolvedValue({ llmProvider: 'openai', llmModel: 'm' });
     const s = sentence('s1');
@@ -115,10 +117,14 @@ test('the system prompt, schema and grammar level reach the provider', async () 
 
 test('a failing provider settles everything with local fallback, including concurrent waiters', async () => {
     const s = sentence('s1');
-    callLlm.mockRejectedValue(new Error('anthropic API error 500: overloaded'));
+    callLlm.mockRejectedValue(Object.assign(new Error('anthropic API error 500: overloaded'), { retryable: true }));
     jest.spyOn(console, 'error').mockImplementation(() => {});
 
-    const [a, b] = await Promise.all([run({ sentences: [s] }), run({ sentences: [{ ...s, id: 'other' }] })]);
+    jest.useFakeTimers();
+    const both = Promise.all([run({ sentences: [s] }), run({ sentences: [{ ...s, id: 'other' }] })]);
+    await jest.advanceTimersByTimeAsync(10000);
+    const [a, b] = await both;
+    jest.useRealTimers();
     expect(a.rewrites).toEqual({ s1: null });
     expect(b.rewrites).toEqual({ other: null });
     expect(callLlm).toHaveBeenCalledTimes(3);
@@ -133,6 +139,7 @@ test('failures are stored and badged until the next success', async () => {
     jest.spyOn(console, 'error').mockImplementation(() => {});
     callLlm.mockRejectedValue(new Error('anthropic API error 404: model not found'));
     await run({ sentences: [sentence('s1')] });
+    expect(callLlm).toHaveBeenCalledTimes(1);
     expect(browser.storage.local.set).toHaveBeenCalledWith({
         llmStatus: { error: 'anthropic API error 404: model not found', at: expect.any(Number) },
     });
@@ -150,6 +157,18 @@ test('failures are stored and badged until the next success', async () => {
     await run({ sentences: [s] });
     expect(browser.storage.local.remove).toHaveBeenCalledWith('llmStatus');
     expect(browser.action.setBadgeText).toHaveBeenLastCalledWith({ text: '' });
+});
+
+test('a rate limit is retried when the provider says, within a cap', async () => {
+    const s = sentence('s1');
+    callLlm.mockRejectedValueOnce(Object.assign(new Error('429'), { retryable: true, retryAfterMs: 60 * 60 * 1000 }));
+    callLlm.mockResolvedValue(JSON.stringify({ sentences: [rewriteOf(s)] }));
+    jest.useFakeTimers();
+    const request = run({ sentences: [s] });
+    await jest.advanceTimersByTimeAsync(9000);
+    expect(callLlm).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect((await request).rewrites.s1).toEqual(rewriteOf(s).segments);
 });
 
 test('cancelled sentences are dropped before their batch starts', async () => {

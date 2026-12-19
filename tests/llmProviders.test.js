@@ -49,19 +49,35 @@ describe('Anthropic', () => {
         expect(lastBody().system).toBe('SYS');
     });
 
-    test.each(['refusal', 'max_tokens'])('stop_reason %s throws', async stopReason => {
+    test.each(['refusal', 'max_tokens'])('stop_reason %s throws without retry, after counting its tokens', async stopReason => {
         fetch.mockResolvedValue(okJson({
-            content: [{ type: 'text', text: '{"sent' }], stop_reason: stopReason, usage: {},
+            content: [{ type: 'text', text: '{"sent' }], stop_reason: stopReason, usage: { input_tokens: 5, output_tokens: 16000 },
         }));
-        await expect(callLlm(settings('claude-haiku-5-5'), request)).rejects.toThrow(stopReason);
+        const err = await callLlm(settings('claude-haiku-5-5'), request).catch(e => e);
+        expect(err.message).toMatch(stopReason);
+        expect(err.retryable).toBeFalsy();
+        expect(Object.values(storedTokens()['claude-haiku-5-5'].output)).toEqual([16000]);
+    });
+
+    const failWith = (status, headers = {}) => fetch.mockResolvedValue({
+        ok: false, status, statusText: 'Error', headers: new Headers(headers),
+        json: async () => ({ type: 'error', error: { type: 'some_error', message: 'bad model' } }),
     });
 
     test('API errors carry a readable message', async () => {
-        fetch.mockResolvedValue({
-            ok: false, status: 400, statusText: 'Bad Request',
-            json: async () => ({ type: 'error', error: { type: 'invalid_request_error', message: 'bad model' } }),
-        });
-        await expect(callLlm(settings('nope'), request)).rejects.toThrow('anthropic API error 400: bad model');
+        failWith(400);
+        const err = await callLlm(settings('nope'), request).catch(e => e);
+        expect(err.message).toBe('anthropic API error 400: bad model');
+        expect(err.retryable).toBeFalsy();
+    });
+
+    test('rate limits, server errors and network failures are retryable; rate limits say when', async () => {
+        failWith(429, { 'retry-after': '3' });
+        expect(await callLlm(settings('m'), request).catch(e => e)).toMatchObject({ retryable: true, retryAfterMs: 3000 });
+        failWith(529);
+        expect(await callLlm(settings('m'), request).catch(e => e)).toMatchObject({ retryable: true });
+        fetch.mockRejectedValue(new TypeError('Failed to fetch'));
+        expect(await callLlm(settings('m'), request).catch(e => e)).toMatchObject({ retryable: true });
     });
 });
 
@@ -106,7 +122,7 @@ describe('OpenAI-compatible', () => {
 
     test('error objects are not printed as [object Object]', async () => {
         fetch.mockResolvedValue({
-            ok: false, status: 401, statusText: 'Unauthorized',
+            ok: false, status: 401, statusText: 'Unauthorized', headers: new Headers(),
             json: async () => ({ error: { message: 'Incorrect API key' } }),
         });
         await expect(callLlm({ llmProvider: 'openai', llmModel: 'm', apiKey: 'k' }, request))

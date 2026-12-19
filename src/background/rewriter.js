@@ -27,7 +27,9 @@ import {
 const BATCH_CHARS = 300;
 const MAX_PARALLEL = 6;
 const MAX_RETRIES = 3;
-const RETRY_DELAY_MS = 100;
+const RETRY_DELAY_MS = 500;
+// Long waits would outlive the service worker's idle timeout.
+const MAX_RETRY_DELAY_MS = 10000;
 
 /** OpenWebUI usually runs locally without a key; every provider needs a model. */
 export const llmConfigured = settings =>
@@ -53,8 +55,6 @@ const batchByChars = sentences => {
     return batches;
 };
 
-class NonRetryableError extends Error {}
-
 const rewriteBatch = async (batch, { vocab, lang, level, settings }, signal) => {
     const system = rewriteSystemPrompt(level);
     const prompt = buildRewritePrompt(batch, vocab, lang);
@@ -63,7 +63,7 @@ const rewriteBatch = async (batch, { vocab, lang, level, settings }, signal) => 
         estimateTokens(system.length + prompt.length),
         estimateTokens(prompt.length * 2)
     );
-    if (!limit.allowed) throw new NonRetryableError(limit.reason);
+    if (!limit.allowed) throw new Error(limit.reason);
     try {
         return parseRewrites(await callLlm(settings, { system, prompt, schema: REWRITE_SCHEMA, signal }), batch, level, vocab, lang);
     } finally {
@@ -73,16 +73,15 @@ const rewriteBatch = async (batch, { vocab, lang, level, settings }, signal) => 
 
 const isTimeout = err => err?.name === 'TimeoutError';
 const isAbort = err => err?.name === 'AbortError';
-// Timeouts get one retry of their own, as two smaller batches.
-const retryable = err => !(err instanceof NonRetryableError) && !isTimeout(err) && !isAbort(err);
 
+// Timeouts get one retry of their own, as two smaller batches.
 const rewriteWithRetries = async (batch, context, signal) => {
     for (let attempt = 1; ; attempt++) {
         try {
             return await rewriteBatch(batch, context, signal);
         } catch (err) {
-            if (!retryable(err) || attempt >= MAX_RETRIES) throw err;
-            await sleep(RETRY_DELAY_MS * 2 ** attempt);
+            if (!err.retryable || attempt >= MAX_RETRIES) throw err;
+            await sleep(Math.min(err.retryAfterMs ?? RETRY_DELAY_MS * 2 ** attempt, MAX_RETRY_DELAY_MS));
         }
     }
 };
