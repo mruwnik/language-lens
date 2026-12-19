@@ -111,7 +111,7 @@ test('the system prompt, schema and grammar level reach the provider', async () 
     await run({ sentences: [s], grammarLevel: 0 });
     const [settings, request] = callLlm.mock.calls[0];
     expect(settings.apiKey).toBe('k');
-    expect(request.system).not.toMatch(/"g"/);
+    expect(request.system).toMatch(/Do not use "g" segments/);
     expect(request.schema.required).toEqual(['sentences']);
     expect(request.prompt).toContain(`s1: I {0:eat|eat} things`);
 });

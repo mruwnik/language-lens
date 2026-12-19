@@ -4,7 +4,7 @@ import {
     rewriteSystemPrompt,
     parseRewrites,
     effectiveGrammarLevel,
-    rewriteSchema,
+    REWRITE_SCHEMA,
     EXAMPLES,
 } from '../src/lib/rewrite.js';
 
@@ -79,7 +79,7 @@ describe('prompt', () => {
     });
 
     test('level 0 forbids grammar segments; unknown levels fall back to 0', () => {
-        expect(rewriteSystemPrompt(0)).not.toMatch(/"g"/);
+        expect(rewriteSystemPrompt(0)).toMatch(/Do not use "g" segments/);
         expect(effectiveGrammarLevel(0)).toBe(0);
         expect(effectiveGrammarLevel(undefined)).toBe(0);
         expect(effectiveGrammarLevel(7)).toBe(0);
@@ -108,9 +108,10 @@ describe('prompt', () => {
         expect(EXAMPLES.some(ex => new Set(ex.segments.filter(seg => seg.w).map(seg => seg.item)).size > 1)).toBe(true);
     });
 
-    test('schema has closed objects for every segment kind, with no grammar ones at level 0', () => {
-        const kinds = rewriteSchema(0).properties.sentences.items.properties.segments.items.anyOf;
-        expect(kinds.map(k => k.required)).toEqual([['t'], ['w', 'item', 'native', 'reading']]);
+    test('schema has closed objects for every segment kind', () => {
+        const kinds = REWRITE_SCHEMA.properties.sentences.items.properties.segments.items.anyOf;
+        // "g" stays offered at level 0: taking it out cost about 4 points of correct picks live.
+        expect(kinds.map(k => k.required)).toEqual([['t'], ['w', 'item', 'native', 'reading'], ['g']]);
         expect(Object.keys(kinds[1].properties)).toContain('note');
         kinds.forEach(k => expect(k.additionalProperties).toBe(false));
     });
@@ -264,6 +265,9 @@ describe('parseRewrites', () => {
         expect(accepts(points, [{ t: 'We got three ' }, pt('三点'), { t: '.' }], p)).toBe(false);
         expect(accepts(points, [{ t: 'We got ' }, pt('三点'), { t: '.' }], p)).toBe(true);
         expect(accepts(points, [{ t: 'We got three ' }, pt('点'), { t: '.' }], p)).toBe(true);
+        // Words written with a numeral that mean no number: 一番 (most) in a form.
+        const best = sentence('One of the best things.', ['best', 'good']);
+        expect(accepts(best, [{ t: 'One of the ' }, { w: 'good', item: '良い', native: '一番良い', reading: 'いちばんよい' }, { t: ' things.' }], { good: [word('良い', 'よい')] })).toBe(true);
         // A word that is written with a numeral adds no number (一緒 = together).
         const together = sentence('We ate together.', ['together', 'together']);
         expect(accepts(together, [{ t: 'We ate ' }, { w: 'together', item: '一緒', native: '一緒に', reading: 'いっしょに' }, { t: '.' }], { together: [word('一緒', 'いっしょ')] })).toBe(true);
@@ -382,8 +386,12 @@ describe('parseRewrites', () => {
         const v = { 'turn off': [word('消す', 'けす')] };
         const off = { w: 'turn off', item: '消す', native: '消して', reading: 'けして', note: 'te-form: please …' };
 
-        test('is shown whole to the model', () => {
-            expect(buildRewritePrompt([s], v, 'ja')).toContain('{0:turn the light off|turn off}');
+        test('is shown whole to the model, with how to answer it only in batches that have one', () => {
+            const prompt = buildRewritePrompt([s], v, 'ja');
+            expect(prompt).toContain('{0:turn the light off|turn off}');
+            expect(prompt).toMatch(/words between its verb and particle/);
+            expect(buildRewritePrompt([s1], vocab, 'ja')).not.toMatch(/words between/);
+            expect(rewriteSystemPrompt(0)).not.toMatch(/words between/);
         });
 
         test('the word stands for verb and particle, and the object follows it in English', () => {

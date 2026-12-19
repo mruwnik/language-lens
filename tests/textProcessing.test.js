@@ -93,6 +93,7 @@ describe('buildMatcher', () => {
     test.each([
         ['turn off', 'Turn the light off.', 'Turn the light off', 'the light'],
         ['pick up', 'She picked it up.', 'picked it up', 'it'],
+        ['throw away', 'We threw everything away.', 'threw everything away', 'everything'],
         ['turn off', 'He turned the old kitchen radio off.', null, null],
         ['give up', 'Give up to three.', 'Give up', undefined],
         ['look up', 'Look at it and up.', null, null],

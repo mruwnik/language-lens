@@ -44,6 +44,7 @@ const IRREGULAR = new Map(Object.entries({
     wake: ['wakes', 'woke', 'woken', 'waking'],
     take: ['takes', 'took', 'taken', 'taking'],
     give: ['gives', 'gave', 'given', 'giving'],
+    throw: ['throws', 'threw', 'thrown', 'throwing'],
     find: ['finds', 'found', 'finding'],
     run: ['runs', 'ran', 'running'],
     put: ['puts', 'putting'],

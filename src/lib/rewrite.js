@@ -10,7 +10,7 @@
 import { isKanji } from './textProcessing.js';
 
 // Part of every cache key: bump it when the prompt or validator changes what a rewrite means.
-export const PROMPT_VERSION = 12;
+export const PROMPT_VERSION = 13;
 
 const MIN_OVERLAP = 0.7;
 const MAX_FIELD_LENGTH = 60;
@@ -21,7 +21,7 @@ const MAX_FIELD_LENGTH = 60;
 const GRAMMAR_LEVELS = {
     0: {
         allowsGrammar: false,
-        rules: `Keep the English word order. You may drop an English word that the Japanese form already expresses (an article, auxiliary or negation), but otherwise copy the sentence as written.`,
+        rules: `Do not use "g" segments. Keep the English word order. You may drop an English word that the Japanese form already expresses (an article, auxiliary or negation), but otherwise copy the sentence as written.`,
     },
 };
 // ---------------------------------------------------------------------------------------------
@@ -98,14 +98,7 @@ export const EXAMPLES = [
         candidates: text => [at(text, 'important', 'important')],
         segments: [{ t: 'Speed is more ' }, { w: 'important', item: '重要 (じゅうよう)', native: '重要', reading: 'じゅうよう' }, { t: ' than size.' }],
         note: '(The English keeps the comparison, so the word stays plain: not "より重要 than size".)',
-    },
-    {
-        vocab: { 'pick up': [{ item: '拾う', native: '拾う', ruby: 'ひろう' }] },
-        text: 'She picked it up and left.',
-        candidates: text => [{ ...at(text, 'picked it up', 'pick up'), inner: { start: text.indexOf('it'), end: text.indexOf('it') + 2 } }],
-        segments: [{ t: 'She ' }, { w: 'pick up', item: '拾う (ひろう)', native: '拾った', reading: 'ひろった', note: 'past: picked up' }, { t: ' it and left.' }],
-        note: '(The word stands for "picked … up"; the words between stay English right after it.)',
-    },
+    }
 ].map(({ candidates, ...example }) => ({ ...example, candidates: candidates(example.text) }));
 
 const exampleText = EXAMPLES.map((ex, i) => {
@@ -124,8 +117,9 @@ In each sentence, a simple matcher has marked candidates as {index:text|key}, wh
 
 Rewrite each sentence as a list of segments:
 - {"t": "..."}: English text from the sentence.
-- {"w": "key", "item": "word (reading)", "native": "...", "reading": "...", "note": "..."}: a vocabulary word. "w" must be the key of one of that sentence's candidates. "item" is the word you picked, copied with its reading exactly as listed, e.g. "回 (かい)". "native" is that word inflected to fit the sentence (past, progressive, negative, or the te-form where the clause needs it), with no particle or English ending attached (学校, not 学校に; 文字, not 文字s). When a candidate has words between its verb and particle ({0:picked it up|pick up}), the word stands for the verb and particle only: put it where the verb is and copy the words between into the "t" right after it; "reading" is its reading (kana for Japanese; an empty string if the language has no separate reading). Only when "native" differs from the listed word, add "note": one short English line naming the grammar it adds ("past: ate", "より = more than (comparative)", "〜ている: ongoing action"); otherwise leave "note" out.
-${allowsGrammar(level) ? '- {"g": "..."}: a target-language grammar element such as a particle.\n' : ''}
+- {"w": "key", "item": "word (reading)", "native": "...", "reading": "...", "note": "..."}: a vocabulary word. "w" must be the key of one of that sentence's candidates. "item" is the word you picked, copied with its reading exactly as listed, e.g. "回 (かい)". "native" is that word inflected to fit the sentence (past, progressive, negative, or the te-form where the clause needs it), with no particle or English ending attached (学校, not 学校に; 文字, not 文字s).; "reading" is its reading (kana for Japanese; an empty string if the language has no separate reading). Only when "native" differs from the listed word, add "note": one short English line naming the grammar it adds ("past: ate", "より = more than (comparative)", "〜ている: ongoing action"); otherwise leave "note" out.
+- {"g": "..."}: a target-language grammar element such as a particle.
+
 Replace a candidate when its meaning here is the word's meaning. Keep it in English when:
 - the part of speech differs from the word: a noun never replaces a verb or modal (book = 本 does not replace "book a flight");
 - it is a grammatical or idiomatic use whose meaning isn't the word's ("go ahead", "come up with", "make do", "it's about time");
@@ -150,8 +144,9 @@ const closed = (required, optional = []) => ({
     additionalProperties: false,
 });
 
-/** The reply's JSON schema; "g" segments only where the level allows them. */
-export const rewriteSchema = level => ({
+// "g" stays offered where the level forbids it: removing it cost about 4 points of correct
+// picks live, and a stray one is dropped anyway.
+export const REWRITE_SCHEMA = {
     type: 'object',
     properties: {
         sentences: {
@@ -166,7 +161,7 @@ export const rewriteSchema = level => ({
                             anyOf: [
                                 closed(['t']),
                                 closed(['w', 'item', 'native', 'reading'], ['note']),
-                                ...(allowsGrammar(level) ? [closed(['g'])] : []),
+                                closed(['g']),
                             ],
                         },
                     },
@@ -178,12 +173,16 @@ export const rewriteSchema = level => ({
     },
     required: ['sentences'],
     additionalProperties: false,
-});
+};
 
 /** `sentences`: [{id, text, candidates: [{key, start, end, surface, items?}]}]. */
+// Only for batches that need it: in the system prompt it cost about 4 points of correct picks.
+const SEPARATED = `Note: a candidate with words between its verb and particle ({0:picked it up|pick up}) stands for the verb and particle only. Put the word where the verb is and copy the words between, unchanged, into the "t" right after it: [{"t": "She "}, {"w": "pick up", "item": "拾う (ひろう)", "native": "拾った", "reading": "ひろった", "note": "past: picked up"}, {"t": " it and left."}].`;
+
 export const buildRewritePrompt = (sentences, vocab, lang) => {
     const lines = sentences.map(s => `${s.id}: ${markCandidates(s)}`).join('\n');
-    return `Target language: ${lang}\n\nVocabulary:\n${vocabLines(sentences, vocab).join('\n')}\n\nSentences:\n${lines}`;
+    const separated = sentences.some(s => s.candidates.some(c => c.inner)) ? `\n\n${SEPARATED}` : '';
+    return `Target language: ${lang}\n\nVocabulary:\n${vocabLines(sentences, vocab).join('\n')}\n\nSentences:\n${lines}${separated}`;
 };
 
 const extractJson = text => {
@@ -257,7 +256,9 @@ const numeralValue = run => {
     }
     return String(total + group + digit);
 };
-const formNumbers = native => [...native.normalize('NFKC').matchAll(/[0-9〇一二三四五六七八九十百千万億]+/gu)].map(([m]) => numeralValue(m));
+// Written with numerals, but no number: most, together, enough, once (at all), general, whole life.
+const NOT_NUMBERS = /一番|一緒|十分|一応|一般|一生|一体|一旦|一気/g;
+const formNumbers = native => [...native.normalize('NFKC').replace(NOT_NUMBERS, '').matchAll(/[0-9〇一二三四五六七八九十百千万億]+/gu)].map(([m]) => numeralValue(m));
 
 // Kana spelling the start of the word's kana. くる and する change their stem (こない, しない).
 const hasJapaneseStem = (form, base) => {
