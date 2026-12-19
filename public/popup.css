@@ -190,6 +190,41 @@ details.card > :not(summary) { padding: var(--s4); }
 }
 .money-input input[type="number"] { padding-left: 24px; }
 
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.check-row input[type="checkbox"] { flex: none; width: 16px; height: 16px; min-height: 0; margin: 2px 0 0; padding: 0; accent-color: var(--accent); }
+
+.default-blocklist > summary {
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.default-blocklist ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  margin: var(--s2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.default-blocklist li {
+  padding: 1px var(--s2);
+  font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.domain-settings:has(#skipSensitiveDomains:not(:checked)) .default-blocklist { opacity: 0.5; }
+
 .model-row, .button-row {
   display: flex;
   gap: var(--s2);

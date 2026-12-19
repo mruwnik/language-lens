@@ -10,7 +10,7 @@ import {
   saveLlmSettings,
   loadKey
 } from "../lib/settings.js";
-import { LLM_PROVIDERS, MODEL_PRICES } from "../lib/constants.js";
+import { LLM_PROVIDERS, MODEL_PRICES, SENSITIVE_DOMAINS } from "../lib/constants.js";
 import { loadTokenCounts, spendingLimits, formatLimitAmount, getDateKey } from "../lib/tokenCounter.js";
 import { formatTooltip, getDisplayParts, rubySegments, speakWord } from "../lib/wordDisplay.js";
 import { debounce } from "../lib/utils.js";
@@ -331,6 +331,10 @@ async function initializeLlmSettings(elements, onModelChange) {
   elements.dailyUnpricedTokenLimit.value = asMillions(settings.dailyUnpricedTokenLimit);
   elements.monthlyUnpricedTokenLimit.value = asMillions(settings.monthlyUnpricedTokenLimit);
   elements.domainMode.value = settings.domainMode;
+  elements.skipSensitiveDomains.checked = settings.skipSensitiveDomains;
+  document.getElementById("sensitiveDomainsSummary").textContent = `Always skipped by default (${SENSITIVE_DOMAINS.length})`;
+  document.getElementById("sensitiveDomainList").replaceChildren(
+    ...SENSITIVE_DOMAINS.map(pattern => el("li", { textContent: pattern })));
   elements.domainList.value = settings.domainList.join("\n");
 
   const currentProvider = () => elements.llmProvider.value;
@@ -417,6 +421,10 @@ async function initializeLlmSettings(elements, onModelChange) {
   }, 500);
   elements.domainMode.addEventListener("change", saveDomainSettings);
   elements.domainList.addEventListener("input", saveDomainSettings);
+  elements.skipSensitiveDomains.addEventListener("change", async () => {
+    await saveLlmSettings({ skipSensitiveDomains: elements.skipSensitiveDomains.checked });
+    notifySettingsChanged();
+  });
 
   return populateModels(settings.llmProvider);
 }
@@ -750,6 +758,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     apiKey: byId("apiKey"),
     domainMode: byId("domainMode"),
     domainList: byId("domainList"),
+    skipSensitiveDomains: byId("skipSensitiveDomains"),
     dailyCostLimit: byId("dailyCostLimit"),
     monthlyCostLimit: byId("monthlyCostLimit"),
     dailyUnpricedTokenLimit: byId("dailyUnpricedTokenLimit"),

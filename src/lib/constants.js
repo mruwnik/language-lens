@@ -33,3 +33,18 @@ export const MODEL_PRICES = {
   'claude-opus-5': { input: 5, output: 25 },
   'claude-fable-5-2': { input: 8, output: 40 },
 };
+
+// Pages whose text must not go to an LLM unless the user whitelists them. Patterns as in
+// matchesUrlPattern: a bare host covers its subdomains, * matches anything.
+export const SENSITIVE_DOMAINS = [
+  // Mail
+  'mail.google.com', 'outlook.live.com', 'outlook.office.com', 'mail.proton.me', 'fastmail.com',
+  // Banking and payments
+  '*bank*', 'paypal.com', 'chase.com', 'wellsfargo.com', 'hsbc.com', 'barclays.co.uk', 'revolut.com', 'wise.com',
+  // Password managers
+  'bitwarden.com', '1password.com',
+  // Medical portals
+  '*mychart*',
+  // Sign-in and local pages
+  'accounts.google.com', 'login.*', 'auth.*', 'localhost', '127.0.0.1',
+];

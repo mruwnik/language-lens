@@ -171,8 +171,17 @@
       <div class="setting-group">
         <label for="domainList">URL list</label>
         <textarea id="domainList" class="setting-textarea" rows="4" placeholder="example.com&#10;*.example.org&#10;example.com/blog/*"></textarea>
-        <span class="setting-help pre-line">One URL pattern per line; * is a wildcard.&#10;example.com matches the whole domain, *.example.org all subdomains, example.com/blog/* all blog pages.</span>
+        <span class="setting-help pre-line">One URL pattern per line; * is a wildcard.&#10;example.com matches the whole domain, *.example.org all subdomains, example.com/blog/* all blog pages.&#10;Sensitive sites below are skipped in either mode unless you whitelist them.</span>
       </div>
+
+      <label class="check-row">
+        <input type="checkbox" id="skipSensitiveDomains" />
+        <span>Skip sensitive sites: mail, banking, password managers, medical portals and sign-in pages</span>
+      </label>
+      <details class="default-blocklist">
+        <summary id="sensitiveDomainsSummary">Always skipped by default</summary>
+        <ul id="sensitiveDomainList"></ul>
+      </details>
     </div>
   </details>
 

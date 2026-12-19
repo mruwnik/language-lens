@@ -9,6 +9,7 @@ import {
     pickDefaultModel,
     matchesUrlPattern,
     repairSavedModels,
+    shouldProcessDomain,
 } from '../src/lib/settings.js';
 
 let store;
@@ -75,6 +76,7 @@ describe('loadLlmSettings', () => {
             monthlyUnpricedTokenLimit: 0,
             domainMode: 'blacklist',
             domainList: [],
+            skipSensitiveDomains: true,
         });
     });
 
@@ -259,5 +261,41 @@ describe('repairSavedModels', () => {
         fetch.mockRejectedValue(new Error('offline'));
         expect(await repairSavedModels()).toBe(false);
         expect(store.llmModel).toBe('mine');
+    });
+});
+
+describe('shouldProcessDomain', () => {
+    test.each([
+        'mail.google.com/mail/u/0', 'outlook.office.com/mail', 'www.paypal.com/myaccount', 'onlinebanking.example.com',
+        'www.bankofamerica.com', 'vault.bitwarden.com', 'my.1password.com', 'mychart.hospital.org/login',
+        'accounts.google.com/signin', 'login.example.com', 'auth.example.org/x', 'localhost/admin',
+    ])('sensitive %s is skipped by default, even with no list', async url => {
+        expect(await shouldProcessDomain(url)).toBe(false);
+    });
+
+    test.each(['en.wikipedia.org/wiki/Japan', 'news.ycombinator.com', 'docs.google.com/document', 'blog.example.com/login-tips'])(
+        'ordinary %s is processed', async url => {
+            expect(await shouldProcessDomain(url)).toBe(true);
+        });
+
+    test('blacklist mode keeps skipping sensitive sites alongside the user\'s list', async () => {
+        store = { domainMode: 'blacklist', domainList: ['example.net'] };
+        expect(await shouldProcessDomain('mail.google.com')).toBe(false);
+        expect(await shouldProcessDomain('example.net/a')).toBe(false);
+        expect(await shouldProcessDomain('wikipedia.org')).toBe(true);
+    });
+
+    test('in whitelist mode a sensitive site runs only if the user listed it', async () => {
+        store = { domainMode: 'whitelist', domainList: ['mail.proton.me', 'login.*', 'example.com'] };
+        expect(await shouldProcessDomain('mail.proton.me/inbox')).toBe(true);
+        expect(await shouldProcessDomain('login.example.com')).toBe(true);
+        expect(await shouldProcessDomain('fastmail.com')).toBe(false);
+        expect(await shouldProcessDomain('example.com')).toBe(true);
+        expect(await shouldProcessDomain('other.org')).toBe(false);
+    });
+
+    test('turning the defaults off processes sensitive sites again', async () => {
+        store = { skipSensitiveDomains: false };
+        expect(await shouldProcessDomain('mail.google.com')).toBe(true);
     });
 });

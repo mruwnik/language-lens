@@ -4,7 +4,8 @@ import {
   DEFAULT_MODELS,
   DEFAULT_OPENWEBUI_URL,
   FALLBACK_MODELS,
-  DEFAULT_COST_LIMITS
+  DEFAULT_COST_LIMITS,
+  SENSITIVE_DOMAINS
 } from './constants.js';
 
 const MODEL_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -31,7 +32,8 @@ export async function loadLlmSettings() {
     'dailyUnpricedTokenLimit',
     'monthlyUnpricedTokenLimit',
     'domainMode',
-    'domainList'
+    'domainList',
+    'skipSensitiveDomains'
   ]);
   const llmProvider = data.llmProvider || DEFAULT_PROVIDER;
   const llmModel = data.llmModel || DEFAULT_MODELS[llmProvider];
@@ -48,7 +50,8 @@ export async function loadLlmSettings() {
     dailyUnpricedTokenLimit: data.dailyUnpricedTokenLimit || 0,
     monthlyUnpricedTokenLimit: data.monthlyUnpricedTokenLimit || 0,
     domainMode: data.domainMode || 'blacklist',
-    domainList: data.domainList || []
+    domainList: data.domainList || [],
+    skipSensitiveDomains: data.skipSensitiveDomains ?? true
   };
 }
 
@@ -205,11 +208,12 @@ export function matchesUrlPattern(url, pattern) {
 }
 
 export async function shouldProcessDomain(url) {
-  const settings = await loadLlmSettings();
-  if (!settings.domainList || settings.domainList.length === 0) {
-    return true;
+  const { domainMode, domainList = [], skipSensitiveDomains } = await loadLlmSettings();
+  const listed = domainList.some(pattern => matchesUrlPattern(url, pattern));
+  const whitelisted = domainMode === 'whitelist' && listed;
+  if (skipSensitiveDomains && !whitelisted && SENSITIVE_DOMAINS.some(pattern => matchesUrlPattern(url, pattern))) {
+    return false;
   }
-
-  const matches = settings.domainList.some(pattern => matchesUrlPattern(url, pattern));
-  return settings.domainMode === 'whitelist' ? matches : !matches;
+  if (domainList.length === 0) return true;
+  return domainMode === 'whitelist' ? listed : !listed;
 }
