@@ -46,6 +46,19 @@ test('without an API key every sentence falls back to local replacement', async 
     expect(callLlm).not.toHaveBeenCalled();
 });
 
+test('a provider without a selected model also falls back locally', async () => {
+    loadLlmSettings.mockResolvedValue({ llmProvider: 'openai', llmModel: '', apiKey: 'k' });
+    expect((await run({ sentences: [sentence('s1')] })).rewrites).toEqual({ s1: null });
+    expect(callLlm).not.toHaveBeenCalled();
+});
+
+test('OpenWebUI works without an API key', async () => {
+    loadLlmSettings.mockResolvedValue({ llmProvider: 'openwebui', llmModel: 'llama' });
+    const s = sentence('s1');
+    callLlm.mockResolvedValue(JSON.stringify({ sentences: [rewriteOf(s)] }));
+    expect((await run({ sentences: [s] })).rewrites.s1).toEqual(rewriteOf(s).segments);
+});
+
 test('valid rewrites are streamed and cached; omitted sentences fall back', async () => {
     const a = sentence('s1');
     const b = sentence('s2');

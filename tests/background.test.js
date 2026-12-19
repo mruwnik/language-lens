@@ -4,6 +4,7 @@ jest.mock('../src/lib/settings.js', () => ({ loadLlmSettings: jest.fn() }));
 jest.mock('../src/background/rewriter.js', () => ({
     handleRewrite: jest.fn(async (payload, channel) => channel.send({ type: 'TRANSLATION_COMPLETE' })),
     handleRequestNewWords: jest.fn(async () => ({ newWords: { dog: { native: '犬' } } })),
+    llmConfigured: s => Boolean(s.llmModel && s.apiKey),
 }));
 
 const listeners = {};

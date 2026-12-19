@@ -1,7 +1,7 @@
 import { loadLlmSettings } from '../lib/settings.js';
 import { getTokenUsage, getDateKey, getMonthStartKey } from '../lib/tokenCounter.js';
 import { loadCache } from '../lib/translationCache.js';
-import { handleRewrite, handleRequestNewWords } from './rewriter.js';
+import { handleRewrite, handleRequestNewWords, llmConfigured } from './rewriter.js';
 
 const ICONS = {
   normal: {
@@ -28,9 +28,9 @@ const ICONS = {
 // Update extension icon based on API key and token limits
 async function updateExtensionIcon() {
   const settings = await loadLlmSettings();
-  if (!settings.apiKey) {
+  if (!llmConfigured(settings)) {
     await browser.action.setIcon({ path: ICONS.warning });
-    await browser.action.setTitle({ title: 'Language Lens - no API key, using simple word replacement' });
+    await browser.action.setTitle({ title: 'Language Lens - no LLM configured, using simple word replacement' });
     return;
   }
 

@@ -23,6 +23,10 @@ const MAX_PARALLEL = 3;
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 100;
 
+/** OpenWebUI usually runs locally without a key; every provider needs a model. */
+export const llmConfigured = settings =>
+    Boolean(settings.llmModel) && Boolean(settings.apiKey || settings.llmProvider === 'openwebui');
+
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const estimateTokens = chars => Math.ceil(chars / 4);
 
@@ -86,7 +90,7 @@ export async function handleRewrite({ sentences, vocab, lang, grammarLevel }, ch
     const send = rewrites => Object.keys(rewrites).length && channel.send({ type: 'PARTIAL_RESULT', rewrites });
     const settings = await loadLlmSettings();
 
-    if (!settings.apiKey) {
+    if (!llmConfigured(settings)) {
         send(Object.fromEntries(sentences.map(s => [s.id, null])));
         channel.send({ type: 'TRANSLATION_COMPLETE' });
         return;
@@ -149,9 +153,11 @@ const parseNewWords = text => {
 export async function handleRequestNewWords({ currentWords = [], language }) {
     try {
         const settings = await loadLlmSettings();
-        if (!settings.apiKey) return { newWords: {}, error: 'No API key configured' };
-
         const model = settings.suggestionModel || settings.llmModel;
+        if (!llmConfigured({ ...settings, llmModel: model })) {
+            return { newWords: {}, error: 'No API key or model configured' };
+        }
+
         const prompt = buildNewWordsPrompt(currentWords, language);
         const limit = await checkTokenLimits(
             model,

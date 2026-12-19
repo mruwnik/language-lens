@@ -20,8 +20,7 @@ export function getDateKey() {
  * Get the first day of the current month in YYYY-MM-DD format
  */
 export function getMonthStartKey() {
-  const date = new Date();
-  return new Date(date.getFullYear(), date.getMonth(), 1).toISOString().split('T')[0];
+  return `${getDateKey().slice(0, 7)}-01`;
 }
 
 /**
