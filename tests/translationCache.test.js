@@ -55,23 +55,35 @@ describe('decision cache', () => {
         return mod;
     };
 
+    const backedBy = store => {
+        browser.storage.local.get.mockImplementation(async keys => (keys === null
+            ? { ...store }
+            : Object.fromEntries([].concat(keys).filter(k => k in store).map(k => [k, store[k]]))));
+        browser.storage.local.set.mockImplementation(async update => Object.assign(store, update));
+        browser.storage.local.remove.mockImplementation(async keys => [].concat(keys).forEach(k => delete store[k]));
+    };
+
     test('round-trips through storage, evicting stale entries and the legacy blob', async () => {
         const key = rewriteKey('I eat.', [], 0);
+        const old = { key: rewriteKey('old', [], 0), segments: [{ t: 'a' }], timestamp: Date.now() - CACHE_EXPIRY_MS - 1 };
+        // Stored before the index: found once by reading everything.
+        const store = { ja: { words: {} }, translationCache: {}, 'rw:old': old };
+        backedBy(store);
         const writer = freshModule();
         writer.setRewrite(key, [{ t: 'b' }]);
-        await jest.advanceTimersByTimeAsync(1000);
-        const [written] = browser.storage.local.set.mock.calls[0];
-        const old = { key: rewriteKey('old', [], 0), segments: [{ t: 'a' }], timestamp: Date.now() - CACHE_EXPIRY_MS - 1 };
-        browser.storage.local.get.mockResolvedValue({ ja: { words: {} }, translationCache: {}, 'rw:old': old, ...written });
-
-        const reader = freshModule();
-        await reader.loadCache();
+        await writer.loadCache();
         expect(browser.storage.local.get).toHaveBeenCalledWith(null);
-        expect(reader.getRewrite(key)).toEqual([{ t: 'b' }]);
-        expect(reader.getRewrite(old.key)).toBeNull();
         expect(browser.storage.local.remove).toHaveBeenCalledWith('translationCache');
         await jest.advanceTimersByTimeAsync(1000);
-        expect(browser.storage.local.remove).toHaveBeenCalledWith(['rw:old']);
+        expect(store).not.toHaveProperty(['rw:old']);
+        expect(store.rwIndex).toHaveLength(1);
+
+        browser.storage.local.get.mockClear();
+        const reader = freshModule();
+        await reader.loadCache();
+        expect(browser.storage.local.get).not.toHaveBeenCalledWith(null);
+        expect(browser.storage.local.get.mock.calls.flatMap(([k]) => [].concat(k))).toEqual(['rwIndex', ...store.rwIndex]);
+        expect(reader.getRewrite(key)).toEqual([{ t: 'b' }]);
     });
 
     test('writes only changed entries, under their own keys', async () => {
@@ -81,9 +93,10 @@ describe('decision cache', () => {
         expect(browser.storage.local.set).not.toHaveBeenCalled();
         await jest.advanceTimersByTimeAsync(1000);
         expect(browser.storage.local.set).toHaveBeenCalledTimes(1);
-        const [written] = browser.storage.local.set.mock.calls[0];
+        const [{ rwIndex, ...written }] = browser.storage.local.set.mock.calls[0];
         expect(Object.values(written)).toEqual([expect.objectContaining({ key, segments: [{ t: 'c' }] })]);
         expect(Object.keys(written)[0]).toMatch(/^rw:/);
+        expect(rwIndex).toEqual(Object.keys(written));
     });
 
     test('a colliding hash never serves another sentence', () => {

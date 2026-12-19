@@ -5,6 +5,8 @@ export const CACHE_EXPIRY_MS = 5 * 24 * 60 * 60 * 1000;
 // One storage key per entry: every tab's storage.onChanged listener receives the changed
 // values, so writing the whole cache under one key would clone it into every tab each save.
 const PREFIX = 'rw:';
+// The keys in use: listing storage means reading all of it, deck and outbox included.
+const INDEX_KEY = 'rwIndex';
 const SAVE_DELAY_MS = 1000;
 
 const makeHash = str => {
@@ -47,6 +49,7 @@ const pending = new Map();
 const dirty = new Set();
 const evicted = new Set();
 let loading = null;
+let indexChanged = false;
 
 const isValid = (entry, now) =>
     typeof entry?.key === 'string' && Array.isArray(entry.segments) && now - entry.timestamp < CACHE_EXPIRY_MS;
@@ -54,12 +57,18 @@ const isValid = (entry, now) =>
 /** Loads once per background lifetime; callers await it before reading. */
 export const loadCache = () => (loading ??= (async () => {
     try {
-        const all = await browser.storage.local.get(null);
+        const { [INDEX_KEY]: index } = await browser.storage.local.get(INDEX_KEY);
+        const all = Array.isArray(index)
+            ? (index.length ? await browser.storage.local.get(index) : {})
+            : await browser.storage.local.get(null);
         Object.entries(all).forEach(([k, entry]) => {
-            if (k.startsWith(PREFIX)) cache.set(k, entry);
+            // Entries set before loading finished are newer.
+            if (k.startsWith(PREFIX) && !cache.has(k)) cache.set(k, entry);
         });
         if ('translationCache' in all) await browser.storage.local.remove('translationCache');
+        if (!Array.isArray(index)) indexChanged = true;
         cleanupCache();
+        if (indexChanged) scheduleSave();
     } catch (err) {
         console.error('Failed to load rewrite cache:', err);
     }
@@ -70,9 +79,11 @@ const scheduleSave = () => {
     saveTimer ??= setTimeout(async () => {
         saveTimer = null;
         const writes = Object.fromEntries([...dirty].filter(k => cache.has(k)).map(k => [k, cache.get(k)]));
+        if (indexChanged) writes[INDEX_KEY] = [...cache.keys()];
         const removals = [...evicted];
         dirty.clear();
         evicted.clear();
+        indexChanged = false;
         try {
             if (removals.length) await browser.storage.local.remove(removals);
             if (Object.keys(writes).length) await browser.storage.local.set(writes);
@@ -83,6 +94,7 @@ const scheduleSave = () => {
 };
 
 const evict = k => {
+    indexChanged ||= cache.has(k);
     cache.delete(k);
     dirty.delete(k);
     evicted.add(k);
@@ -105,6 +117,7 @@ export const getRewrite = key => {
 
 export const setRewrite = (key, segments) => {
     const k = storageKey(key);
+    indexChanged ||= !cache.has(k);
     cache.set(k, { key, segments, timestamp: Date.now() });
     evicted.delete(k);
     dirty.add(k);
