@@ -124,6 +124,24 @@ describe('parseRewrites', () => {
         info.mockRestore();
     });
 
+    test.each([
+        ['ja', '私は', '私'],
+        ['ja', '私が', '私'],
+        ['ko', '나는', '나'],
+    ])('%s: a particle glued onto %p is dropped at level 0', (lang, native, entry) => {
+        const s = { id: 's6', text: 'I ate.', candidates: [{ key: 'I', start: 0, end: 1, surface: 'I' }] };
+        const segments = [{ w: 'I', native, reading: '' }, { t: ' ate.' }];
+        expect(parseRewrites(reply([{ id: 's6', segments }]), [s], 0, { I: { native: entry } }, lang))
+            .toEqual({ s6: [{ w: 'I', native: entry, reading: '' }, { t: ' ate.' }] });
+    });
+
+    test('inflections that happen to end like a particle are kept', () => {
+        const s = { id: 's7', text: 'I drink.', candidates: [{ key: 'drink', start: 2, end: 7, surface: 'drink' }] };
+        const segments = [{ t: 'I ' }, { w: 'drink', native: '飲んで', reading: 'のんで' }, { t: '.' }];
+        expect(parseRewrites(reply([{ id: 's7', segments }]), [s], 0, { drink: { native: '飲む', ruby: 'のむ' } }, 'ja'))
+            .toEqual({ s7: segments });
+    });
+
     test('a sentence named twice in one reply is rejected', () => {
         expect(parseRewrites(reply([{ id: 's1', segments: good }, { id: 's1', segments: good }]), [s1], 0, vocab)).toEqual({});
     });

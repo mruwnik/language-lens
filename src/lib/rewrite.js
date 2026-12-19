@@ -138,13 +138,26 @@ const isInflectionOf = (seg, entry) =>
     && notMuchLonger(seg.native, entry.native) && sharesStem(seg.native, entry.native)
     && (!seg.reading || notMuchLonger(seg.reading, entry.ruby || entry.native));
 
+// Grammar particles a model tends to glue onto a word ("私は") when it may not use "g"
+// segments. Only an exact entry+particle is unglued: inflections can end in the same
+// characters (飲んで, 見ても).
+const PARTICLES = {
+    ja: ['は', 'が', 'を', 'に', 'で', 'と', 'へ', 'も', 'の'],
+    ko: ['은', '는', '이', '가', '을', '를', '에', '도'],
+};
+
+const unglue = (form, base, lang) => {
+    const particle = base && (PARTICLES[lang] ?? []).find(p => form === base + p);
+    return particle ? base : form;
+};
+
 class Rejected extends Error {}
 const reject = reason => {
     throw new Rejected(reason);
 };
 
 /** Returns normalized segments; throws Rejected if the rewrite can't be trusted. */
-const validateSegments = (segments, sentence, level, vocab) => {
+const validateSegments = (segments, sentence, level, vocab, lang) => {
     if (!Array.isArray(segments)) reject('segments is not a list');
     const keyByLower = new Map(sentence.candidates.map(c => [c.key.toLowerCase(), c.key]));
     const unused = [...sentence.candidates];
@@ -164,11 +177,17 @@ const validateSegments = (segments, sentence, level, vocab) => {
             const idx = unused.findIndex(c => c.key === key);
             if (idx < 0) reject(`"${seg.w}" is not an unused candidate`);
             if (!isText(seg.native) || !seg.native.trim()) reject(`bad native for "${key}"`);
-            const reading = isText(seg.reading) ? seg.reading : '';
-            if (!isInflectionOf({ native: seg.native, reading }, Object.hasOwn(vocab, key) ? vocab[key] : null)) {
-                reject(`"${seg.native}" (${reading}) is not a form of "${key}"`);
+            const entry = Object.hasOwn(vocab, key) ? vocab[key] : null;
+            let native = seg.native;
+            let reading = isText(seg.reading) ? seg.reading : '';
+            if (!allowsGrammar(level)) {
+                native = unglue(native, entry?.native, lang);
+                reading = unglue(reading, entry?.ruby, lang);
             }
-            out.push({ w: key, native: seg.native, reading });
+            if (!isInflectionOf({ native, reading }, entry)) {
+                reject(`"${seg.native}" (${seg.reading}) is not a form of "${key}"`);
+            }
+            out.push({ w: key, native, reading });
             used.push(...tokens(unused.splice(idx, 1)[0].surface));
         } else {
             reject(`unexpected segment ${JSON.stringify(seg)}`);
@@ -197,7 +216,7 @@ const validateSegments = (segments, sentence, level, vocab) => {
  * Returns {sentenceId: segments} for the sentences whose rewrite passed validation,
  * or null if the reply is unusable. Missing sentences fall back to local replacement.
  */
-export const parseRewrites = (text, sentences, level, vocab) => {
+export const parseRewrites = (text, sentences, level, vocab, lang) => {
     const data = extractJson(text ?? '');
     if (!Array.isArray(data?.sentences)) return null;
     const byId = new Map(sentences.map(s => [s.id, s]));
@@ -210,7 +229,7 @@ export const parseRewrites = (text, sentences, level, vocab) => {
         if (!sentence) return;
         try {
             if (counts.get(entry.id) > 1) reject('answered more than once');
-            result[sentence.id] = validateSegments(entry.segments, sentence, level, vocab);
+            result[sentence.id] = validateSegments(entry.segments, sentence, level, vocab, lang);
         } catch (err) {
             if (!(err instanceof Rejected)) throw err;
             // Info, not error: tells validation rejects apart from API failures.
