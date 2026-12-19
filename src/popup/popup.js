@@ -1,72 +1,69 @@
-// popup.js
-
 import { defaultDictionaries } from "../lib/defaultDictionaries.js";
 import {
-    getAvailableModels,
-    loadLlmSettings,
-    saveLlmSettings,
-    loadKey
+  getAvailableModels,
+  pickDefaultModel,
+  loadLlmSettings,
+  saveLlmSettings,
+  loadKey
 } from "../lib/settings.js";
-import { DEFAULT_MODELS } from '../lib/constants.js';
-import { loadTokenCounts } from "../lib/tokenCounter.js";
+import { LLM_PROVIDERS } from "../lib/constants.js";
+import { loadTokenCounts, getDateKey, getMonthStartKey } from "../lib/tokenCounter.js";
 import { formatTooltip, getDisplayText, speakWord } from "../lib/wordDisplay.js";
-import { debounce } from '../lib/utils.js';
+import { debounce } from "../lib/utils.js";
 
-console.log("Starting popup.js");
-
-// Constants and Types
 export const MESSAGES = {
   REQUIRED_FIELDS: "English and translation are required!",
   WORD_EXISTS: "This word already exists!",
-  API_KEY_REQUIRED: "Please enter your OpenAI API key (sk-...)",
-  API_KEY_SAVED: "API key saved!",
-  API_KEY_ERROR: "Error saving API key. Please try again.",
-  NO_WORD_TO_SUGGEST: "Please enter an English word first!",
   SUGGESTION_ERROR: "Error getting suggestions. Please try again.",
-  TOKEN_LIMIT_ERROR: "Token limit exceeded. Please try again later or adjust your limits.",
+  NO_WORDS_FOR_SUGGESTIONS: "Please add some words first to get suggestions based on your vocabulary.",
+  NO_NEW_SUGGESTIONS: "No new words to suggest. Try adding more words to your vocabulary first.",
   IMPORT_ERROR: "Error importing words. Please check the file format.",
-  IMPORT_SUCCESS: "Words imported successfully!",
   EXPORT_ERROR: "Error exporting words.",
+  INVALID_URL: "Base URL must be a full http(s) URL.",
+  PERMISSION_DENIED: "Access to that server wasn't granted. If this popup closed, use the settings page (Import Words opens it).",
 };
 
-const KANJI_REGEX = /[\u4e00-\u9faf]/;
 const UNDO_TIMEOUT_MS = 5000;
+const STATUS_TIMEOUT_MS = 6000;
 
-// Pure functions
-export const getKanjiViewCounts = (text) =>
-  !text
-    ? {}
-    : [...text].reduce((counts, char) => {
-        if (char.match(KANJI_REGEX)) {
-          counts[char] = 0;
-        }
-        return counts;
-      }, {});
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
 
-export const createWord = (currentLang, native, ruby) => ({
+let statusTimeout;
+export const showStatus = (message, type = "error") => {
+  const status = document.getElementById("status");
+  if (!status) return;
+  status.textContent = message;
+  status.className = `status ${type}`;
+  clearTimeout(statusTimeout);
+  statusTimeout = setTimeout(() => {
+    status.textContent = "";
+    status.className = "status";
+  }, STATUS_TIMEOUT_MS);
+};
+
+const notifySettingsChanged = () =>
+  browser.runtime.sendMessage({ type: "SETTINGS_UPDATED" })
+    .catch(error => console.error("Error notifying background:", error));
+
+export const createWord = (native, ruby) => ({
   native,
-  ruby,
+  ...(ruby && { ruby }),
   viewCount: 0,
 });
 
-export const validateNewWord = (en, translation, currentLangData) => {
-  if (!en || !translation) {
-    alert(MESSAGES.REQUIRED_FIELDS);
-    return false;
-  }
-
-  if (currentLangData.words[en]) {
-    alert(MESSAGES.WORD_EXISTS);
-    return false;
-  }
-
-  return true;
+export const validateNewWord = (en, translation, words) => {
+  if (!en || !translation) return MESSAGES.REQUIRED_FIELDS;
+  if (Object.hasOwn(words, en)) return MESSAGES.WORD_EXISTS;
+  return null;
 };
 
 export const clearInputs = (...inputs) =>
   inputs.forEach((input) => (input.value = ""));
 
-// Storage functions
 export const loadLanguageData = async (lang) => {
   const data = await browser.storage.local.get(lang);
   if (!data[lang]) {
@@ -82,951 +79,715 @@ export const loadLanguageData = async (lang) => {
   return data[lang];
 };
 
-export const addWord = async (
-  currentLang,
-  currentLangData,
-  word,
-  translation,
-  ruby
-) => {
-  if (!validateNewWord(word, translation, currentLangData)) {
-    return false;
-  }
-
-  const updatedData = {
-    ...currentLangData,
-    words: {
-      ...currentLangData.words,
-      [word]: createWord(currentLang, translation, ruby),
-    },
-  };
-
-  await browser.storage.local.set({ [currentLang]: updatedData });
-  return true;
+// The content script bumps view counts in storage while the popup is open,
+// so every write re-reads storage instead of saving an in-memory copy.
+const updateLanguageData = async (lang, update) => {
+  const updated = update(await loadLanguageData(lang));
+  await browser.storage.local.set({ [lang]: updated });
+  return updated;
 };
 
-// DOM manipulation functions
-export const updateHeader = (currentLang, currentLangData, wordList) => {
-  const header = document.querySelector(".word-item.word-header");
-  if (!header) return;
-
-  const hasKanji = currentLang === "ja";
-
-  header.innerHTML = `
-        <div>English</div>
-        <div>${hasKanji ? "Reading" : "Translation"}</div>
-        ${hasKanji ? "<div>Use Kanji</div>" : "<div></div>"}
-        <div></div>
-        <div></div>
-    `;
-
-  if (hasKanji) {
-    const toggle = document.createElement("button");
-    toggle.className = "kanji-toggle";
-    toggle.title = "Toggle Global Kanji Display";
-    toggle.textContent = "漢字";
-    toggle.classList.toggle(
-      "active",
-      currentLangData.settings?.showKanji ?? true
-    );
-
-    header.children[1].appendChild(toggle);
-
-    toggle.addEventListener("click", async () => {
-      const updatedData = {
-        ...currentLangData,
-        settings: {
-          ...currentLangData.settings,
-          showKanji: !currentLangData.settings?.showKanji,
-        },
-      };
-      toggle.classList.toggle("active", updatedData.settings.showKanji);
-      await browser.storage.local.set({ [currentLang]: updatedData });
-      renderWords(currentLang, updatedData);
+export const addWord = async (lang, en, native, ruby) => {
+  const data = await loadLanguageData(lang);
+  const error = validateNewWord(en, native, data.words);
+  if (!error) {
+    await browser.storage.local.set({
+      [lang]: { ...data, words: { ...data.words, [en]: createWord(native, ruby) } },
     });
   }
+  return { error };
 };
+
+const currentSearch = () => document.getElementById("wordSearch")?.value || "";
+
+export const refreshWords = async (lang) => renderWords(lang, await loadLanguageData(lang));
 
 export const wordMatchesSearch = (english, wordData, searchTerm) => {
   if (!searchTerm) return true;
-
-  const searchIn = [
-    english.toLowerCase(),
-    (wordData.hiragana || "").toLowerCase(),
-    (wordData.ruby || "").toLowerCase(),
-    (wordData.native || "").toLowerCase(),
-    (wordData.kanji || "").toLowerCase(),
-  ];
-
-  return searchIn.some((text) => text.includes(searchTerm.toLowerCase()));
+  const term = searchTerm.toLowerCase();
+  return [english, wordData.ruby, wordData.native]
+    .some((text) => (text || "").toLowerCase().includes(term));
 };
 
-export const createUndoContainer = (wordList) => {
-  const container = document.createElement("div");
-  container.className = "undo-container";
-  wordList.parentNode.insertBefore(container, wordList);
-  return container;
+const updateHeader = (lang, data) => {
+  const header = document.querySelector(".word-item.word-header");
+  if (!header) return;
+
+  const isJapanese = lang === "ja";
+  const reading = el("div", { textContent: isJapanese ? "Reading" : "Translation" });
+  header.replaceChildren(
+    el("div", { textContent: "English" }),
+    reading,
+    el("div", { textContent: isJapanese ? "Use Kanji" : "" }),
+    el("div"),
+    el("div"),
+  );
+  if (!isJapanese) return;
+
+  const showKanji = data.settings?.showKanji ?? true;
+  const toggle = el("button", {
+    className: `kanji-toggle${showKanji ? " active" : ""}`,
+    title: "Toggle Global Kanji Display",
+    textContent: "漢字",
+  });
+  toggle.addEventListener("click", async () => {
+    await updateLanguageData(lang, (d) => ({
+      ...d,
+      settings: { ...d.settings, showKanji: !(d.settings?.showKanji ?? true) },
+    }));
+    refreshWords(lang);
+  });
+  reading.append(" ", toggle);
 };
 
-export const showUndoMessage = (
-  wordKey,
-  wordData,
-  messageId,
-  currentLang,
-  currentLangData,
-  deletedWords,
-  undoTimeouts
-) => {
+const displayNode = (data, settings) => {
+  const text = getDisplayText(data, settings) ?? "";
+  if (text === data.native || text === data.ruby) return text;
+  return el("ruby", {}, data.native, el("rt", { textContent: data.ruby }));
+};
+
+const showUndoMessage = (lang, key, wordData) => {
   const wordList = document.getElementById("wordList");
-  const undoMsg = document.createElement("div");
-  undoMsg.className = "undo-message";
-  undoMsg.dataset.messageId = messageId;
-  undoMsg.innerHTML = `
-        <span>"${wordKey}" deleted</span>
-        <button class="undo-btn">Undo</button>
-    `;
+  let container = document.querySelector(".undo-container");
+  if (!container) {
+    container = el("div", { className: "undo-container" });
+    wordList.parentNode.insertBefore(container, wordList);
+  }
 
-  const undoBtn = undoMsg.querySelector(".undo-btn");
+  const undoBtn = el("button", { className: "undo-btn", textContent: "Undo" });
+  const message = el("div", { className: "undo-message" },
+    el("span", { textContent: `"${key}" deleted` }), undoBtn);
+  container.prepend(message);
+
+  const dismiss = () => {
+    message.remove();
+    if (container.children.length === 0) container.remove();
+  };
+  const timeout = setTimeout(dismiss, UNDO_TIMEOUT_MS);
+
   undoBtn.addEventListener("click", async () => {
-    const idx = deletedWords.findIndex((dw) => dw.messageId === messageId);
-    if (idx !== -1) {
-      const { key, data, language } = deletedWords[idx];
-      const updatedData = {
-        ...currentLangData,
-        words: {
-          ...currentLangData.words,
-          [key]: data,
-        },
-      };
-      await browser.storage.local.set({ [language]: updatedData });
-      deletedWords[idx].undone = true;
-      undoMsg.remove();
-      clearTimeout(undoTimeouts.get(messageId));
-      undoTimeouts.delete(messageId);
+    clearTimeout(timeout);
+    dismiss();
+    await updateLanguageData(lang, (d) => ({ ...d, words: { [key]: wordData, ...d.words } }));
+    refreshWords(lang);
+  });
+};
 
-      const container = document.querySelector(".undo-container");
-      if (container?.children.length === 0) {
-        container.remove();
-      }
+const wordRow = (lang, key, data, settings) => {
+  const kanjiToggle = lang === "ja" && data.ruby
+    ? el("button", {
+        className: `kanji-toggle${data.useKanji ? " active" : ""}`,
+        title: "Toggle Kanji for this word",
+        textContent: data.useKanji ? "✓" : "✗",
+      })
+    : el("div");
+  const deleteBtn = el("button", { className: "delete-btn", textContent: "×" });
+  const speakBtn = el("button", { className: "speak-btn", textContent: "🔊" });
 
-      renderWords(currentLang, updatedData);
-    }
+  kanjiToggle.addEventListener("click", async () => {
+    await updateLanguageData(lang, (d) => ({
+      ...d,
+      words: { ...d.words, [key]: { ...d.words[key], useKanji: !d.words[key]?.useKanji } },
+    }));
+    refreshWords(lang);
   });
 
-  const undoContainer =
-    document.querySelector(".undo-container") || createUndoContainer(wordList);
-  undoContainer.insertBefore(undoMsg, undoContainer.firstChild);
+  deleteBtn.addEventListener("click", async () => {
+    let deleted;
+    const updated = await updateLanguageData(lang, (d) => {
+      const { [key]: removed, ...words } = d.words;
+      deleted = removed;
+      return { ...d, words };
+    });
+    renderWords(lang, updated);
+    if (deleted) showUndoMessage(lang, key, deleted);
+  });
 
-  const timeout = setTimeout(() => {
-    undoMsg.remove();
-    const idx = deletedWords.findIndex((dw) => dw.messageId === messageId);
-    if (idx !== -1 && !deletedWords[idx].undone) {
-      deletedWords.splice(idx, 1);
-    }
-    undoTimeouts.delete(messageId);
-    if (undoContainer.children.length === 0) {
-      undoContainer.remove();
-    }
-  }, UNDO_TIMEOUT_MS);
+  speakBtn.addEventListener("click", () =>
+    speakWord(data.native || data.ruby, settings.voice));
 
-  undoTimeouts.set(messageId, timeout);
+  return el("div", { className: "word-item" },
+    el("div", { title: key, textContent: key }),
+    el("div", { title: formatTooltip(data, lang) }, displayNode(data, settings)),
+    kanjiToggle,
+    deleteBtn,
+    speakBtn,
+  );
 };
 
-export const renderWords = (currentLang, currentLangData, searchTerm = "") => {
+export const renderWords = (lang, data, searchTerm = currentSearch()) => {
   const wordList = document.getElementById("wordList");
   if (!wordList) return;
 
-  const sortedWords = Object.entries(currentLangData.words)
-    .filter(([english, data]) => wordMatchesSearch(english, data, searchTerm))
-    .sort((a, b) => a[0].localeCompare(b[0]));
-
-  updateHeader(currentLang, currentLangData, wordList);
-
-  wordList.innerHTML = sortedWords
-    .map(([key, data]) => {
-      const displayText = getDisplayText(data, currentLangData.settings);
-      const useKanji = currentLang === "ja" && data.ruby;
-      const useKanjiClass = data.useKanji ? "active" : "";
-
-      return `
-            <div class="word-item">
-                <div title="${key}">${key}</div>
-                <div title="${formatTooltip(data, currentLangData.settings)}">${displayText}</div>
-                ${
-                  useKanji
-                    ? `<button class="kanji-toggle ${useKanjiClass}" data-word="${key}" title="Toggle Kanji for this word">
-                        ${data.useKanji ? "✓" : "✗"}
-                    </button>`
-                    : "<div></div>"
-                }
-                <button class="delete-btn" data-word="${key}">×</button>
-                <button class="speak-btn" data-word="${key}">🔊</button>
-            </div>
-        `;
-    })
-    .join("");
-
-  // Add event listeners
-  const deletedWords = [];
-  const undoTimeouts = new Map();
-
-  wordList.querySelectorAll(".delete-btn").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
-      const wordKey = e.target.dataset.word;
-      const wordData = currentLangData.words[wordKey];
-      const messageId = Date.now().toString();
-
-      deletedWords.push({
-        key: wordKey,
-        data: wordData,
-        language: currentLang,
-        messageId,
-        undone: false,
-      });
-
-      const updatedData = {
-        ...currentLangData,
-        words: { ...currentLangData.words },
-      };
-      delete updatedData.words[wordKey];
-
-      await browser.storage.local.set({ [currentLang]: updatedData });
-      currentLangData = updatedData; // Update in-memory data
-      renderWords(currentLang, currentLangData, searchTerm);
-
-      showUndoMessage(
-        wordKey,
-        wordData,
-        messageId,
-        currentLang,
-        updatedData,
-        deletedWords,
-        undoTimeouts
-      );
-    });
-  });
-
-  wordList.querySelectorAll(".kanji-toggle").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
-      const wordKey = e.target.dataset.word;
-      const updatedData = {
-        ...currentLangData,
-        words: {
-          ...currentLangData.words,
-          [wordKey]: {
-            ...currentLangData.words[wordKey],
-            useKanji: !currentLangData.words[wordKey].useKanji,
-          },
-        },
-      };
-      await browser.storage.local.set({ [currentLang]: updatedData });
-      currentLangData = updatedData; // Update in-memory data
-      renderWords(currentLang, currentLangData, searchTerm);
-    });
-  });
-
-  wordList.querySelectorAll(".speak-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const wordKey = btn.dataset.word;
-      const wordData = currentLangData.words[wordKey];
-      speakWord(
-        wordData.native || wordData.ruby,
-        currentLangData.settings.voice
-      );
-    });
-  });
+  updateHeader(lang, data);
+  const settings = data.settings || {};
+  wordList.replaceChildren(...Object.entries(data.words)
+    .filter(([english, wordData]) => wordMatchesSearch(english, wordData, searchTerm))
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([key, wordData]) => wordRow(lang, key, wordData, settings)));
 };
 
-// Event handlers
-export const handleAddWord = async (currentLang, currentLangData, inputs) => {
-  const { newEnglish, newTranslation, newFurigana } = inputs;
-  const en = newEnglish.value.trim();
-  const translation = newTranslation.value.trim();
-  const nativeScript = newFurigana.value.trim();
-
-  const success = await addWord(
-    currentLang,
-    currentLangData,
-    en,
-    translation,
-    nativeScript
+export const handleAddWord = async (lang, { newEnglish, newTranslation, newFurigana }) => {
+  const { error } = await addWord(
+    lang,
+    newEnglish.value.trim(),
+    newTranslation.value.trim(),
+    newFurigana.value.trim()
   );
-  if (success) {
-    clearInputs(newEnglish, newTranslation, newFurigana);
-    // Update the in-memory data
-    currentLangData = await loadLanguageData(currentLang);
-    renderWords(currentLang, currentLangData);
+  if (error) {
+    showStatus(error);
+    return;
   }
+  clearInputs(newEnglish, newTranslation, newFurigana);
+  refreshWords(lang);
 };
 
-export const updateFormPlaceholders = (
-  currentLang,
-  newTranslation,
-  newFurigana
-) => {
-  const isJapanese = currentLang === "ja";
+export const updateFormPlaceholders = (lang, newTranslation, newFurigana) => {
+  const isJapanese = lang === "ja";
   newTranslation.placeholder = "Translation";
   newFurigana.placeholder = "Furigana";
-
   newFurigana.style.display = isJapanese ? "block" : "none";
 
   const form = document.querySelector(".add-word-form");
-  form.style.gridTemplateColumns = isJapanese
-    ? "repeat(4, 1fr)"
-    : "repeat(3, 1fr)";
+  form.style.gridTemplateColumns = isJapanese ? "repeat(4, 1fr)" : "repeat(3, 1fr)";
 };
 
-// Update model options based on selected provider
-async function updateModelOptions(provider) {
-  const llmModel = document.getElementById("llmModel");
-  const apiKey = document.getElementById("apiKey")
-  llmModel.innerHTML = ""; // Clear existing options
+// ---- LLM settings ----
 
-  apiKey.value = await loadKey(provider) || "";
+const fillSelect = (select, options, value) => {
+  select.replaceChildren(...options.map(([optionValue, label]) =>
+    el("option", { value: optionValue, textContent: label })));
+  select.value = value;
+};
 
-  const models = await getAvailableModels(provider);
-  models.forEach((model) => {
-    const option = document.createElement("option");
-    option.value = model;
-    option.textContent = model;
-    llmModel.appendChild(option);
+async function populateModels(provider, { force = false } = {}) {
+  const settings = await loadLlmSettings();
+  const { suggestionModel = "" } = await browser.storage.local.get("suggestionModel");
+  const { models, live, error } = await getAvailableModels(provider, {
+    apiKey: await loadKey(provider),
+    baseUrl: settings.baseUrl,
+    force,
   });
+  if (error) showStatus(`Couldn't load ${provider} models (${error}).`);
 
-  // Select default model for provider
-  llmModel.value = DEFAULT_MODELS[provider];
+  let model = settings.llmProvider === provider ? settings.llmModel : undefined;
+  // A model the provider no longer lists (e.g. a retired default) would fail every request.
+  if (!model || (live && !models.includes(model))) {
+    model = pickDefaultModel(provider, models);
+  }
+  const options = model && !models.includes(model) ? [model, ...models] : models;
+  const suggestion = options.includes(suggestionModel) ? suggestionModel : "";
+
+  fillSelect(document.getElementById("llmModel"), options.map(m => [m, m]), model ?? "");
+  fillSelect(document.getElementById("suggestionModel"),
+    [["", "Same as main model"], ...options.map(m => [m, m])], suggestion);
+
+  if (model !== settings.llmModel || suggestion !== suggestionModel) {
+    await saveLlmSettings({ llmModel: model ?? "", suggestionModel: suggestion });
+    notifySettingsChanged();
+  }
+  return model;
 }
 
-// Load and save LLM settings
-async function initializeLlmSettings(settings, { llmProvider, LLMDetails }) {
-  llmProvider.value = settings.llmProvider;
+const showProviderFields = (provider) => {
+  const isOpenWebUI = provider === LLM_PROVIDERS.OPENWEBUI;
+  document.getElementById("baseUrlGroup").hidden = !isOpenWebUI;
+  document.getElementById("apiKey").placeholder = isOpenWebUI ? "Optional" : "Enter API key...";
+};
 
-  await updateModelOptions(settings.llmProvider);
-
-  if (!settings.apiKey) {
-    LLMDetails.setAttribute('open', '');
+// Must be called synchronously from a user gesture, or the browser refuses.
+const requestOriginPermission = (url) => {
+  try {
+    const { protocol, hostname } = new URL(url);
+    return browser.permissions.request({ origins: [`${protocol}//${hostname}/*`] });
+  } catch {
+    return Promise.resolve(false);
   }
-  if (settings.llmModel) {
-    llmModel.value = settings.llmModel;
+};
+
+export const normalizeBaseUrl = (value) => {
+  try {
+    const url = new URL(value.trim());
+    if (!["http:", "https:"].includes(url.protocol)) return null;
+    return url.href.replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+};
+
+async function initializeLlmSettings(elements, onModelChange) {
+  const settings = await loadLlmSettings();
+  elements.llmProvider.value = settings.llmProvider;
+  elements.apiKey.value = settings.apiKey || "";
+  elements.baseUrl.value = settings.baseUrl;
+  showProviderFields(settings.llmProvider);
+  if (!settings.apiKey && settings.llmProvider !== LLM_PROVIDERS.OPENWEBUI) {
+    elements.LLMDetails.open = true;
   }
   if (settings.dailyTokenLimit) {
-    document.getElementById("dailyTokenLimit").value = (settings.dailyTokenLimit / 1_000_000).toFixed(4);
+    elements.dailyTokenLimit.value = (settings.dailyTokenLimit / 1_000_000).toFixed(4);
   }
   if (settings.monthlyTokenLimit) {
-    document.getElementById("monthlyTokenLimit").value = (settings.monthlyTokenLimit / 1_000_000).toFixed(4);
+    elements.monthlyTokenLimit.value = (settings.monthlyTokenLimit / 1_000_000).toFixed(4);
   }
-  if (settings.domainMode) {
-    document.getElementById("domainMode").value = settings.domainMode;
-  }
-  if (settings.domainList) {
-    document.getElementById("domainList").value = settings.domainList.join('\n');
-  }
+  elements.domainMode.value = settings.domainMode;
+  elements.domainList.value = settings.domainList.join("\n");
+
+  const currentProvider = () => elements.llmProvider.value;
+
+  elements.llmProvider.addEventListener("change", async () => {
+    const provider = currentProvider();
+    await saveLlmSettings({ llmProvider: provider, llmModel: "", suggestionModel: "" });
+    elements.apiKey.value = (await loadKey(provider)) || "";
+    showProviderFields(provider);
+    onModelChange(await populateModels(provider));
+    notifySettingsChanged();
+  });
+
+  elements.llmModel.addEventListener("change", async () => {
+    await saveLlmSettings({ llmModel: elements.llmModel.value });
+    notifySettingsChanged();
+    onModelChange(elements.llmModel.value);
+  });
+
+  elements.suggestionModel.addEventListener("change", async () => {
+    await saveLlmSettings({ suggestionModel: elements.suggestionModel.value });
+    notifySettingsChanged();
+  });
+
+  elements.apiKey.addEventListener("input", debounce(async () => {
+    const provider = currentProvider();
+    await saveLlmSettings({ llmProvider: provider, apiKey: elements.apiKey.value.trim() });
+    notifySettingsChanged();
+    onModelChange(await populateModels(provider, { force: true }));
+  }, 500));
+
+  elements.baseUrl.addEventListener("input", debounce(async () => {
+    const baseUrl = normalizeBaseUrl(elements.baseUrl.value);
+    if (!baseUrl) {
+      showStatus(MESSAGES.INVALID_URL);
+      return;
+    }
+    await saveLlmSettings({ baseUrl });
+    notifySettingsChanged();
+    onModelChange(await populateModels(currentProvider(), { force: true }));
+  }, 800));
+
+  elements.refreshModels.addEventListener("click", () => {
+    const provider = currentProvider();
+    const granted = provider === LLM_PROVIDERS.OPENWEBUI
+      ? requestOriginPermission(elements.baseUrl.value)
+      : Promise.resolve(true);
+    granted.then(async (ok) => {
+      if (!ok) showStatus(MESSAGES.PERMISSION_DENIED);
+      onModelChange(await populateModels(provider, { force: true }));
+    });
+  });
+
+  const saveTokenLimits = debounce(async () => {
+    await saveLlmSettings({
+      dailyTokenLimit: parseFloat(elements.dailyTokenLimit.value) * 1_000_000 || 0,
+      monthlyTokenLimit: parseFloat(elements.monthlyTokenLimit.value) * 1_000_000 || 0,
+    });
+    notifySettingsChanged();
+  }, 500);
+  elements.dailyTokenLimit.addEventListener("input", saveTokenLimits);
+  elements.monthlyTokenLimit.addEventListener("input", saveTokenLimits);
+
+  const saveDomainSettings = debounce(async () => {
+    await saveLlmSettings({
+      domainMode: elements.domainMode.value,
+      domainList: elements.domainList.value
+        .split("\n")
+        .map(line => line.trim().replace(/^https?:\/\//, ""))
+        .filter(Boolean),
+    });
+    notifySettingsChanged();
+  }, 500);
+  elements.domainMode.addEventListener("change", saveDomainSettings);
+  elements.domainList.addEventListener("input", saveDomainSettings);
+
+  return populateModels(settings.llmProvider);
 }
 
-// Auto-save LLM settings on change
-const saveLlmSettingsDebounced = debounce(async () => {
-  const llmProvider = document.getElementById("llmProvider").value;
-  const llmModel = document.getElementById("llmModel").value;
-  const apiKey = document.getElementById("apiKey").value.trim();
-  const dailyTokenLimit = parseFloat(document.getElementById("dailyTokenLimit").value) * 1_000_000 || 0;
-  const monthlyTokenLimit = parseFloat(document.getElementById("monthlyTokenLimit").value) * 1_000_000 || 0;
-  const currentSettings = await loadLlmSettings();
+// ---- Token usage ----
 
-  try {
-    await saveLlmSettings({ 
-      ...currentSettings,
-      llmProvider, 
-      llmModel, 
-      apiKey, 
-      dailyTokenLimit, 
-      monthlyTokenLimit,
-    });
-    // Notify background script that settings have changed
-    await browser.runtime.sendMessage({ type: "SETTINGS_UPDATED" });
-  } catch (error) {
-    console.error("Error saving settings:", error);
-  }
-}, 500);
-
-/**
- * Format token limit for display (in millions)
- */
 function formatTokenLimit(num) {
   if (!num) return "0";
   return (num / 1_000_000).toFixed(4) + "M";
 }
 
-/**
- * Get today's date in YYYY-MM-DD format
- */
-function getDateKey() {
-  return new Date().toISOString().split('T')[0];
-}
-
-/**
- * Get the first day of the current month in YYYY-MM-DD format
- */
-function getMonthStartKey() {
-  const date = new Date();
-  return new Date(date.getFullYear(), date.getMonth(), 1).toISOString().split('T')[0];
-}
-
-/**
- * Get dates for the last n days
- */
 function getLastNDays(n) {
-  const dates = [];
   const today = new Date();
-
-  for (let i = n - 1; i >= 0; i--) {
+  return Array.from({ length: n }, (_, i) => {
     const date = new Date(today);
-    date.setDate(date.getDate() - i);
-    dates.push(date.toISOString().split("T")[0]);
-  }
-
-  return dates;
+    date.setDate(date.getDate() - (n - 1 - i));
+    return date.toISOString().split("T")[0];
+  });
 }
 
-/**
- * Format date for display
- */
 function formatDate(dateStr) {
-  const date = new Date(dateStr);
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return new Date(dateStr).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-/**
- * Update token limit indicators
- */
-async function updateLimitIndicators(model, todayTotal, monthTotal) {
-  const settings = await loadLlmSettings();
-  const limitAlerts = document.getElementById("limitAlerts");
-  const alerts = [];
-
-  // Check daily limit
-  if (settings.dailyTokenLimit > 0) {
-    const dailyPercentage = (todayTotal / settings.dailyTokenLimit) * 100;
-    if (dailyPercentage >= 80) {
-      alerts.push({
-        type: dailyPercentage >= 100 ? 'danger' : 'warning',
-        text: `Daily token usage: ${Math.round(dailyPercentage)}% of ${formatTokenLimit(settings.dailyTokenLimit)}`,
-        icon: dailyPercentage >= 100 ? '⚠️' : '⚡'
-      });
-    }
-  }
-
-  // Check monthly limit
-  if (settings.monthlyTokenLimit > 0) {
-    const monthlyPercentage = (monthTotal / settings.monthlyTokenLimit) * 100;
-    if (monthlyPercentage >= 80) {
-      alerts.push({
-        type: monthlyPercentage >= 100 ? 'danger' : 'warning',
-        text: `Monthly token usage: ${Math.round(monthlyPercentage)}% of ${formatTokenLimit(settings.monthlyTokenLimit)}`,
-        icon: monthlyPercentage >= 100 ? '⚠️' : '⚡'
-      });
-    }
-  }
-
-  // Update alerts display
-  limitAlerts.innerHTML = alerts.length == 0 ? '' : alerts
-    .map(alert => `
-      <div class="limit-alert ${alert.type}">
-        <span class="limit-alert-icon">${alert.icon}</span>
-        ${alert.text}
-      </div>
-    `)
-    .join('');
-
-  // Also update the indicators in the token usage section
-  const dailyIndicator = document.getElementById("dailyLimitIndicator");
-  const monthlyIndicator = document.getElementById("monthlyLimitIndicator");
-
-  if (settings.dailyTokenLimit > 0) {
-    const dailyPercentage = (todayTotal / settings.dailyTokenLimit) * 100;
-    dailyIndicator.textContent = `Daily: ${Math.round(dailyPercentage)}%`;
-    dailyIndicator.className = "limit-indicator " + getLimitClass(dailyPercentage);
-  } else {
-    dailyIndicator.textContent = "";
-  }
-
-  if (settings.monthlyTokenLimit > 0) {
-    const monthlyPercentage = (monthTotal / settings.monthlyTokenLimit) * 100;
-    monthlyIndicator.textContent = `Monthly: ${Math.round(monthlyPercentage)}%`;
-    monthlyIndicator.className = "limit-indicator " + getLimitClass(monthlyPercentage);
-  } else {
-    monthlyIndicator.textContent = "";
-  }
-}
-
-/**
- * Get the appropriate CSS class based on usage percentage
- */
 function getLimitClass(percentage) {
   if (percentage >= 100) return "danger";
   if (percentage >= 80) return "warning";
   return "ok";
 }
 
-/**
- * Update token usage histogram
- */
+async function updateLimitIndicators(todayTotal, monthTotal) {
+  const settings = await loadLlmSettings();
+  const limits = [
+    { name: "Daily", limit: settings.dailyTokenLimit, used: todayTotal, indicator: "dailyLimitIndicator" },
+    { name: "Monthly", limit: settings.monthlyTokenLimit, used: monthTotal, indicator: "monthlyLimitIndicator" },
+  ];
+
+  const alerts = [];
+  limits.forEach(({ name, limit, used, indicator }) => {
+    const indicatorEl = document.getElementById(indicator);
+    if (!(limit > 0)) {
+      indicatorEl.textContent = "";
+      return;
+    }
+    const percentage = (used / limit) * 100;
+    indicatorEl.textContent = `${name}: ${Math.round(percentage)}%`;
+    indicatorEl.className = "limit-indicator " + getLimitClass(percentage);
+    if (percentage >= 80) {
+      const type = getLimitClass(percentage);
+      alerts.push(el("div", { className: `limit-alert ${type}` },
+        el("span", { className: "limit-alert-icon", textContent: type === "danger" ? "⚠️" : "⚡" }),
+        `${name} token usage: ${Math.round(percentage)}% of ${formatTokenLimit(limit)}`));
+    }
+  });
+  document.getElementById("limitAlerts").replaceChildren(...alerts);
+}
+
 async function updateTokenHistogram(model, days = 7) {
   const histogram = document.querySelector(".token-histogram");
-  if (!histogram) return;
+  if (!histogram || !model) return;
 
-  // Clear existing content
-  histogram.innerHTML = "";
+  const tooltip = el("div", { className: "histogram-tooltip" });
+  histogram.replaceChildren(tooltip);
 
-  // Create tooltip
-  const tooltip = document.createElement("div");
-  tooltip.className = "histogram-tooltip";
-  histogram.appendChild(tooltip);
-
-  // Get dates and usage data
   const dates = getLastNDays(days);
   const counts = await loadTokenCounts();
   const modelData = counts[model] || { input: {}, output: {} };
+  const usage = dates.map((date) => ({
+    date,
+    input: modelData.input[date] || 0,
+    output: modelData.output[date] || 0,
+  }));
+  const maxTokens = Math.max(0, ...usage.flatMap(({ input, output }) => [input, output]));
+  const barHeight = (tokens) => (maxTokens ? `${(tokens / maxTokens) * 150}px` : "0");
 
-  // Calculate max value for scaling
-  let maxTokens = 0;
-  dates.forEach((date) => {
-    const inputTokens = modelData.input[date] || 0;
-    const outputTokens = modelData.output[date] || 0;
-    maxTokens = Math.max(maxTokens, inputTokens, outputTokens);
-  });
+  usage.forEach(({ date, input, output }) => {
+    const inputBar = el("div", { className: "histogram-bar input" });
+    const outputBar = el("div", { className: "histogram-bar output" });
+    inputBar.style.height = barHeight(input);
+    outputBar.style.height = barHeight(output);
 
-  // Calculate totals
-  let totalInput = 0;
-  let totalOutput = 0;
-  let todayTotal = 0;
-  let monthTotal = 0;
-  const today = getDateKey();
-  const monthStart = getMonthStartKey();
-
-  dates.forEach((date) => {
-    const inputTokens = modelData.input[date] || 0;
-    const outputTokens = modelData.output[date] || 0;
-    totalInput += inputTokens;
-    totalOutput += outputTokens;
-
-    // Calculate today's total
-    if (date === today) {
-      todayTotal = inputTokens + outputTokens;
-    }
-
-    // Calculate month's total
-    if (date >= monthStart) {
-      monthTotal += inputTokens + outputTokens;
-    }
-
-    // Create bars
-    const dayDiv = document.createElement("div");
-    dayDiv.className = "histogram-day";
-
-    // Input bar
-    const inputBar = document.createElement("div");
-    inputBar.className = "histogram-bar input";
-    inputBar.style.height = maxTokens
-      ? `${(inputTokens / maxTokens) * 150}px`
-      : "0";
-
-    // Output bar
-    const outputBar = document.createElement("div");
-    outputBar.className = "histogram-bar output";
-    outputBar.style.height = maxTokens
-      ? `${(outputTokens / maxTokens) * 150}px`
-      : "0";
-
-    // Date label
-    const label = document.createElement("div");
-    label.className = "histogram-label";
-    label.textContent = formatDate(date);
-
-    // Add hover effect
     [inputBar, outputBar].forEach((bar) => {
       bar.addEventListener("mouseover", (e) => {
+        const rect = histogram.getBoundingClientRect();
         tooltip.style.display = "block";
-        tooltip.style.left = `${e.pageX - histogram.getBoundingClientRect().left}px`;
-        tooltip.style.top = `${e.pageY - histogram.getBoundingClientRect().top - 30}px`;
-        tooltip.textContent = `${formatDate(date)}
-Input: ${formatTokenLimit(inputTokens)}
-Output: ${formatTokenLimit(outputTokens)}`;
+        tooltip.style.left = `${e.pageX - rect.left}px`;
+        tooltip.style.top = `${e.pageY - rect.top - 30}px`;
+        tooltip.textContent = `${formatDate(date)}\nInput: ${formatTokenLimit(input)}\nOutput: ${formatTokenLimit(output)}`;
       });
-
       bar.addEventListener("mouseout", () => {
         tooltip.style.display = "none";
       });
     });
 
-    dayDiv.appendChild(outputBar);
-    dayDiv.appendChild(inputBar);
-    dayDiv.appendChild(label);
-    histogram.appendChild(dayDiv);
+    histogram.append(el("div", { className: "histogram-day" },
+      outputBar, inputBar, el("div", { className: "histogram-label", textContent: formatDate(date) })));
   });
 
-  // Update totals
-  document.getElementById("totalInput").textContent = formatTokenLimit(totalInput);
-  document.getElementById("totalOutput").textContent = formatTokenLimit(totalOutput);
+  const sum = (rows) => rows.reduce((total, { input, output }) => total + input + output, 0);
+  document.getElementById("totalInput").textContent = formatTokenLimit(usage.reduce((t, u) => t + u.input, 0));
+  document.getElementById("totalOutput").textContent = formatTokenLimit(usage.reduce((t, u) => t + u.output, 0));
 
-  // Update limit indicators
-  await updateLimitIndicators(model, todayTotal, monthTotal);
+  // The month total must not depend on the selected range.
+  const monthDays = getLastNDays(31).filter(date => date >= getMonthStartKey());
+  const monthTotal = sum(monthDays.map(date => ({
+    input: modelData.input[date] || 0,
+    output: modelData.output[date] || 0,
+  })));
+  const todayTotal = (modelData.input[getDateKey()] || 0) + (modelData.output[getDateKey()] || 0);
+  await updateLimitIndicators(todayTotal, monthTotal);
 }
 
-async function suggestRelatedWords(currentLang, currentLangData) {
-  const currentWords = Object.entries(currentLangData.words).map(([en, data]) => ({
+// ---- Suggestions ----
+
+export async function suggestRelatedWords(lang, words) {
+  const currentWords = Object.entries(words).map(([en, data]) => ({
     en,
     native: data.native,
     ruby: data.ruby,
-    viewCount: data.viewCount || 0
+    viewCount: data.viewCount || 0,
   }));
-
   if (currentWords.length === 0) {
-    throw new Error("Please add some words first to get suggestions based on your vocabulary.");
+    throw new Error(MESSAGES.NO_WORDS_FOR_SUGGESTIONS);
   }
 
-  const message = {
+  const response = await browser.runtime.sendMessage({
     type: "REQUEST_NEW_WORDS",
-    payload: {
-      currentWords,
-      language: currentLang
+    payload: { currentWords, language: lang },
+  });
+  if (!response) throw new Error(MESSAGES.SUGGESTION_ERROR);
+  if (response.error) throw new Error(response.error);
+
+  const suggestions = Object.entries(response.newWords || {})
+    .filter(([en, data]) => !Object.hasOwn(words, en) && typeof data?.native === "string" && data.native)
+    .map(([en, data]) => ({
+      en,
+      native: data.native,
+      ruby: typeof data.ruby === "string" ? data.ruby : undefined,
+    }));
+  if (suggestions.length === 0) throw new Error(MESSAGES.NO_NEW_SUGGESTIONS);
+  return suggestions;
+}
+
+function showSuggestionModal(lang, initialSuggestions) {
+  let suggestions = initialSuggestions;
+  const modal = el("div", { className: "suggestion-modal" });
+  const message = el("div", { className: "no-suggestions" });
+  const list = el("div", { className: "suggestion-list" });
+  const suggestMore = el("button", { className: "modal-button suggest-more", textContent: "Suggest More" });
+  const close = el("button", { className: "modal-button close-modal", textContent: "Close" });
+
+  const render = () => {
+    list.replaceChildren(...suggestions.map((s) => {
+      const add = el("button", { className: "use-suggestion", textContent: "Add" });
+      add.addEventListener("click", async () => {
+        const { error } = await addWord(lang, s.en, s.native, s.ruby);
+        message.textContent = error || "";
+        suggestions = suggestions.filter(other => other !== s);
+        render();
+        refreshWords(lang);
+      });
+      return el("div", { className: "suggestion-item" },
+        el("div", { className: "suggestion-word", textContent: s.en }),
+        el("div", { className: "suggestion-translation", textContent: s.ruby ? `${s.native} (${s.ruby})` : s.native }),
+        add);
+    }));
+    if (!suggestions.length && !message.textContent) {
+      message.textContent = "No more suggestions available";
     }
   };
 
-  try {
-    const response = await browser.runtime.sendMessage(message);
-    const suggestions = Object.entries(response.newWords)
-      .filter(([en]) => !currentLangData.words[en]) // Filter out existing words
-      .map(([en, data]) => ({
-        en,
-        ...data
-      }));
-
-    if (suggestions.length === 0) {
-      throw new Error("No new words to suggest. Try adding more words to your vocabulary first.");
+  suggestMore.addEventListener("click", async () => {
+    suggestMore.disabled = true;
+    suggestMore.textContent = "Getting suggestions...";
+    try {
+      const { words } = await loadLanguageData(lang);
+      suggestions = await suggestRelatedWords(lang, words);
+      message.textContent = "";
+    } catch (error) {
+      message.textContent = error.message;
     }
+    suggestMore.disabled = false;
+    suggestMore.textContent = "Suggest More";
+    render();
+  });
+  close.addEventListener("click", () => modal.remove());
 
-    return suggestions;
-  } catch (error) {
-    console.error('Error getting suggestions:', error);
-    throw new Error(error.message || MESSAGES.SUGGESTION_ERROR);
-  }
+  modal.append(el("div", { className: "suggestion-content" },
+    el("h3", { textContent: "Suggested words to learn next:" }),
+    list,
+    message,
+    el("div", { className: "modal-buttons" }, suggestMore, close)));
+  document.body.append(modal);
+  render();
 }
 
-async function handleSuggestWords(currentLang, currentLangData) {
-  const suggestBtn = document.getElementById('suggestWords');
+async function handleSuggestWords(lang) {
+  const suggestBtn = document.getElementById("suggestWords");
   suggestBtn.disabled = true;
-  suggestBtn.textContent = 'Getting suggestions...';
-
+  suggestBtn.textContent = "Getting suggestions...";
   try {
-    let suggestions = await suggestRelatedWords(currentLang, currentLangData);
-    
-    if (suggestions.error) {
-      if (suggestions.error.includes('token limit')) {
-        alert(MESSAGES.TOKEN_LIMIT_ERROR);
-      } else {
-        alert(suggestions.error || MESSAGES.SUGGESTION_ERROR);
-      }
-      return;
-    }
-    
-    // Create a modal to display suggestions
-    const modal = document.createElement('div');
-    modal.className = 'suggestion-modal';
-    
-    function renderSuggestions() {
-      modal.innerHTML = `
-        <div class="suggestion-content">
-          <h3>Suggested words to learn next:</h3>
-          ${suggestions.length > 0 ? `
-            <div class="suggestion-list">
-              ${suggestions.map(s => `
-                <div class="suggestion-item">
-                  <div class="suggestion-word">${s.en}</div>
-                  <div class="suggestion-translation">${s.native}${s.ruby ? ` (${s.ruby})` : ''}</div>
-                  <button class="use-suggestion">Add</button>
-                </div>
-              `).join('')}
-            </div>
-          ` : `
-            <div class="no-suggestions">
-              No more suggestions available
-            </div>
-          `}
-          <div class="modal-buttons">
-            <button class="modal-button suggest-more">Suggest More</button>
-            <button class="modal-button close-modal">Close</button>
-          </div>
-        </div>
-      `;
-
-      // Re-add event listeners
-      modal.querySelector('.close-modal').addEventListener('click', async () => {
-        modal.remove();
-        // Refresh word list after closing
-        currentLangData = await loadLanguageData(currentLang);
-        renderWords(currentLang, currentLangData);
-      });
-
-      modal.querySelector('.suggest-more').addEventListener('click', async () => {
-        const suggestMoreBtn = modal.querySelector('.suggest-more');
-        suggestMoreBtn.disabled = true;
-        suggestMoreBtn.textContent = 'Getting suggestions...';
-        
-        try {
-          const newSuggestions = await suggestRelatedWords(currentLang, currentLangData);
-          suggestions = newSuggestions;
-          renderSuggestions();
-        } catch (error) {
-          alert(error.message || MESSAGES.SUGGESTION_ERROR);
-          suggestMoreBtn.disabled = false;
-          suggestMoreBtn.textContent = 'Suggest More';
-        }
-      });
-
-      modal.querySelectorAll('.use-suggestion').forEach((btn, i) => {
-        btn.addEventListener('click', async () => {
-          const suggestion = suggestions[i];
-          
-          // Add the word
-          if (validateNewWord(suggestion.en, suggestion.native, currentLangData)) {
-            await addWord(
-              currentLang,
-              currentLangData,
-              suggestion.en,
-              suggestion.native,
-              suggestion.ruby || ''
-            );
-            // Update the in-memory data and re-render word list
-            currentLangData = await loadLanguageData(currentLang);
-            renderWords(currentLang, currentLangData);
-
-            // Remove this suggestion from the list and re-render modal
-            suggestions = suggestions.filter((_, index) => index !== i);
-            renderSuggestions();
-          }
-        });
-      });
-    }
-
-    document.body.appendChild(modal);
-    renderSuggestions();
-
+    const { words } = await loadLanguageData(lang);
+    showSuggestionModal(lang, await suggestRelatedWords(lang, words));
   } catch (error) {
-    alert(error.message || MESSAGES.SUGGESTION_ERROR);
+    console.error("Error getting suggestions:", error);
+    showStatus(error.message || MESSAGES.SUGGESTION_ERROR);
   } finally {
     suggestBtn.disabled = false;
-    suggestBtn.textContent = 'Suggest Related Words';
+    suggestBtn.textContent = "Suggest Related Words";
   }
 }
 
-// Export/Import functions
-export const exportWords = async (currentLang, currentLangData) => {
-  try {
-    const exportData = {
-      language: currentLang,
-      words: currentLangData.words,
-      settings: currentLangData.settings,
-      exportDate: new Date().toISOString(),
-    };
+// ---- Import / export ----
 
-    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
+const isPlainObject = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+const isCount = (value) => Number.isFinite(value) && value >= 0;
+
+const sanitizeEntry = (entry) => {
+  if (!isPlainObject(entry) || typeof entry.native !== "string" || !entry.native.trim()) return null;
+  if (entry.ruby !== undefined && typeof entry.ruby !== "string") return null;
+
+  const word = { native: entry.native };
+  if (entry.ruby) word.ruby = entry.ruby;
+  if (typeof entry.useKanji === "boolean") word.useKanji = entry.useKanji;
+  word.viewCount = isCount(entry.viewCount) ? entry.viewCount : 0;
+  if (isPlainObject(entry.kanjiViewCounts)) {
+    word.kanjiViewCounts = Object.fromEntries(
+      Object.entries(entry.kanjiViewCounts).filter(([, count]) => isCount(count)));
+  }
+  return word;
+};
+
+export const mergeImportedWords = (existing, imported) => {
+  const words = new Map(Object.entries(existing));
+  let added = 0, updated = 0, skipped = 0;
+
+  Object.entries(imported).forEach(([en, entry]) => {
+    const word = sanitizeEntry(entry);
+    if (!word || !en.trim()) {
+      skipped++;
+      return;
+    }
+    const current = words.get(en);
+    if (current) {
+      const { viewCount, kanjiViewCounts, ...fields } = word;
+      words.set(en, { ...current, ...fields });
+      updated++;
+    } else {
+      words.set(en, word);
+      added++;
+    }
+  });
+
+  return { words: Object.fromEntries(words), added, updated, skipped };
+};
+
+async function importWords(file, fallbackLang) {
+  try {
+    const importData = JSON.parse(await file.text());
+    if (!isPlainObject(importData) || !isPlainObject(importData.words)) {
+      throw new Error("Invalid file format");
+    }
+    const lang = typeof importData.language === "string" && /^[a-z]{2,3}$/.test(importData.language)
+      ? importData.language
+      : fallbackLang;
+
+    let result;
+    await updateLanguageData(lang, (data) => {
+      result = mergeImportedWords(data.words, importData.words);
+      const importedSettings = isPlainObject(importData.settings) ? importData.settings : {};
+      return { ...data, words: result.words, settings: { ...importedSettings, ...data.settings } };
+    });
+
+    const { added, updated, skipped } = result;
+    showStatus(
+      `Imported into ${lang}: ${added} added, ${updated} updated` + (skipped ? `, ${skipped} invalid skipped.` : "."),
+      skipped ? "warning" : "success");
+    return lang;
+  } catch (error) {
+    console.error("Import error:", error);
+    showStatus(MESSAGES.IMPORT_ERROR);
+    return null;
+  }
+}
+
+async function exportWords(lang) {
+  try {
+    const { words, settings } = await loadLanguageData(lang);
+    const exportData = { language: lang, words, settings, exportDate: new Date().toISOString() };
+    const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `language-lens-words-${currentLang}-${new Date().toISOString().split('T')[0]}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    const link = el("a", { href: url, download: `language-lens-words-${lang}-${getDateKey()}.json` });
+    document.body.append(link);
+    link.click();
+    link.remove();
     URL.revokeObjectURL(url);
   } catch (error) {
-    console.error('Export error:', error);
-    alert(MESSAGES.EXPORT_ERROR);
+    console.error("Export error:", error);
+    showStatus(MESSAGES.EXPORT_ERROR);
   }
-};
+}
 
-// Main setup
+// ---- Main setup ----
+
 document.addEventListener("DOMContentLoaded", async () => {
+  const byId = (id) => document.getElementById(id);
   const elements = {
-    wordList: document.getElementById("wordList"),
-    newEnglish: document.getElementById("newEnglish"),
-    newTranslation: document.getElementById("newTranslation"),
-    newFurigana: document.getElementById("newFurigana"),
-    addWordBtn: document.getElementById("addWord"),
-    suggestWordsBtn: document.getElementById("suggestWords"),
-    langSelect: document.getElementById("targetLang"),
-    wordSearch: document.getElementById("wordSearch"),
-    llmProvider: document.getElementById("llmProvider"),
-    llmModel: document.getElementById("llmModel"),
-    timeRange: document.getElementById("timeRange"),
-    LLMDetails: document.getElementById("LLMDetails"),
-    apiKey: document.getElementById("apiKey"),
-    tokenUsageDetails: document.getElementById("tokenUsageDetails"),
-    domainMode: document.getElementById("domainMode"),
-    domainList: document.getElementById("domainList"),
-    dailyTokenLimit: document.getElementById("dailyTokenLimit"),
-    monthlyTokenLimit: document.getElementById("monthlyTokenLimit"),
-    exportWords: document.getElementById("exportWords"),
-    importWords: document.getElementById("importWords"),
+    newEnglish: byId("newEnglish"),
+    newTranslation: byId("newTranslation"),
+    newFurigana: byId("newFurigana"),
+    addWordBtn: byId("addWord"),
+    suggestWordsBtn: byId("suggestWords"),
+    langSelect: byId("targetLang"),
+    wordSearch: byId("wordSearch"),
+    llmProvider: byId("llmProvider"),
+    llmModel: byId("llmModel"),
+    suggestionModel: byId("suggestionModel"),
+    refreshModels: byId("refreshModels"),
+    baseUrl: byId("baseUrl"),
+    timeRange: byId("timeRange"),
+    LLMDetails: byId("LLMDetails"),
+    apiKey: byId("apiKey"),
+    domainMode: byId("domainMode"),
+    domainList: byId("domainList"),
+    dailyTokenLimit: byId("dailyTokenLimit"),
+    monthlyTokenLimit: byId("monthlyTokenLimit"),
+    exportWords: byId("exportWords"),
+    importWords: byId("importWords"),
+    importFile: byId("importFile"),
   };
 
-  // Initialize LLM settings
-  const settings = await loadLlmSettings();
-  await initializeLlmSettings(settings, elements);
+  // This page doubles as the options page: Firefox closes the popup when a
+  // file picker opens, so importing only works when it's open in a tab.
+  const inTab = Boolean(await browser.tabs?.getCurrent?.());
+  document.body.classList.toggle("in-tab", inTab);
 
-  // Auto-save domain settings on change
-  const saveDomainSettings = debounce(async () => {
-    const domainMode = elements.domainMode.value;
-    const domainList = elements.domainList.value.trim().split('\n').map(line => line.trim().replace(/^https?:\/\//, '')).filter(Boolean);
-    const settings = await loadLlmSettings();  
-    try {
-      await saveLlmSettings({ 
-        ...settings,
-        domainMode,
-        domainList
-      });
-      // Notify background script that settings have changed
-      await browser.runtime.sendMessage({ type: "SETTINGS_UPDATED" });
-    } catch (error) {
-      console.error("Error saving domain settings:", error);
+  const selectedDays = () => parseInt(elements.timeRange.value) || 7;
+  const showUsage = (model) => updateTokenHistogram(model, selectedDays());
+
+  const model = await initializeLlmSettings(elements, showUsage);
+  showUsage(model);
+  elements.timeRange.addEventListener("change", () => showUsage(elements.llmModel.value));
+
+  const { lastLanguage } = await browser.storage.local.get("lastLanguage");
+  let currentLang = lastLanguage || "ja";
+
+  const switchLanguage = async (lang) => {
+    currentLang = lang;
+    elements.langSelect.value = lang;
+    await browser.storage.local.set({ lastLanguage: lang });
+    // The content script only sees words that are in storage.
+    if (!(await browser.storage.local.get(lang))[lang] && defaultDictionaries[lang]) {
+      await browser.storage.local.set({ [lang]: await loadLanguageData(lang) });
     }
-  }, 500);
+    updateFormPlaceholders(lang, elements.newTranslation, elements.newFurigana);
+    refreshWords(lang);
+  };
 
-  elements.domainMode.addEventListener("change", saveDomainSettings);
-  elements.domainList.addEventListener("input", saveDomainSettings);
+  elements.langSelect.addEventListener("change", () =>
+    switchLanguage(elements.langSelect.value.trim().toLowerCase()));
+  elements.wordSearch.addEventListener("input", () => refreshWords(currentLang));
+  elements.addWordBtn.addEventListener("click", () => handleAddWord(currentLang, elements));
+  elements.suggestWordsBtn.addEventListener("click", () => handleSuggestWords(currentLang));
+  elements.exportWords.addEventListener("click", () => exportWords(currentLang));
 
-  // Auto-save LLM settings on change
-  elements.llmProvider.addEventListener("change", saveLlmSettingsDebounced);
-  elements.llmModel.addEventListener("change", saveLlmSettingsDebounced);
-  elements.apiKey.addEventListener("input", saveLlmSettingsDebounced);
-  elements.dailyTokenLimit.addEventListener("input", saveLlmSettingsDebounced);
-  elements.monthlyTokenLimit.addEventListener("input", saveLlmSettingsDebounced);
-
-  // Provider change handler - keep this separate since it needs to update models
-  elements.llmProvider.addEventListener("change", async () => {
-    await updateModelOptions(elements.llmProvider.value);
-    const model = elements.llmModel.value;
-    if (model) {
-      updateTokenHistogram(model, parseInt(elements.timeRange?.value || 7));
+  elements.importWords.addEventListener("click", () => {
+    if (inTab) {
+      elements.importFile.click();
+    } else {
+      browser.runtime.openOptionsPage();
+      window.close();
     }
   });
-
-  // Load existing data
-  const data = await browser.storage.local.get([
-    "openaiApiKey",
-    "lastLanguage",
-  ]);
-
-  if (data.openaiApiKey && elements.apiKey) {
-    elements.apiKey.value = data.openaiApiKey;
-  }
-
-  // Set current language (default to Japanese if not set)
-  let currentLang = data.lastLanguage || "ja";
-  elements.langSelect.value = currentLang;
-
-  // Initialize dictionary if needed
-  const langData = await browser.storage.local.get(currentLang);
-  if (!langData[currentLang]) {
-    // Initialize with default dictionary for the current language
-    const defaultDict = defaultDictionaries[currentLang];
-    if (defaultDict) {
-      await browser.storage.local.set({
-        lastLanguage: currentLang,
-        [currentLang]: defaultDict,
-      });
-    }
-  }
-
-  // Initialize or load current language data
-  let currentLangData = await loadLanguageData(currentLang);
-
-  // Language change handler
-  elements.langSelect.addEventListener("change", async () => {
-    const newLang = elements.langSelect.value.trim().toLowerCase();
-    await browser.storage.local.set({ lastLanguage: newLang });
-    currentLang = newLang;
-
-    // Check and initialize dictionary if needed
-    const langData = await browser.storage.local.get(currentLang);
-    if (!langData[currentLang]) {
-      const defaultDict = defaultDictionaries[currentLang];
-      if (defaultDict) {
-        await browser.storage.local.set({
-          [currentLang]: {
-            words: { ...defaultDict.words },
-            settings: { ...defaultDict.settings },
-          },
-        });
-      }
-    }
-
-    currentLangData = await loadLanguageData(currentLang);
-    updateFormPlaceholders(
-      currentLang,
-      elements.newTranslation,
-      elements.newFurigana
-    );
-    renderWords(currentLang, currentLangData);
+  elements.importFile.addEventListener("change", async (e) => {
+    const [file] = e.target.files;
+    e.target.value = "";
+    if (!file) return;
+    const lang = await importWords(file, currentLang);
+    if (lang) switchLanguage(lang);
   });
 
-  // Add search functionality
-  elements.wordSearch.addEventListener("input", (e) => {
-    renderWords(currentLang, currentLangData, e.target.value);
-  });
-
-  // Add new word
-  elements.addWordBtn.addEventListener("click", () =>
-    handleAddWord(currentLang, currentLangData, elements)
-  );
-
-  // Add suggest words handler
-  elements.suggestWordsBtn.addEventListener("click", () => 
-    handleSuggestWords(currentLang, currentLangData)
-  );
-
-  // Time range change handler
-  if (elements.timeRange) {
-    elements.timeRange.addEventListener("change", () => {
-      const model = elements.llmModel.value;
-      if (model) {
-        updateTokenHistogram(model, parseInt(elements.timeRange.value));
-      }
-    });
-  }
-
-  // Model change handler
-  if (elements.llmModel) {
-    elements.llmModel.addEventListener("change", () => {
-      const model = elements.llmModel.value;
-      if (model) {
-        updateTokenHistogram(model, parseInt(elements.timeRange?.value || 7));
-      }
-    });
-  }
-
-  // Initial histogram update - wait for settings to be loaded
-  if (settings?.llmModel) {
-    await updateTokenHistogram(settings.llmModel, 7);
-  }
-
-  // Add export/import handlers
-  elements.exportWords.addEventListener("click", () => 
-    exportWords(currentLang, currentLangData)
-  );
-
-  elements.importWords.addEventListener("click", () => 
-    browser.runtime.openOptionsPage()
-  );
-
-  // Initial setup
-  updateFormPlaceholders(
-    currentLang,
-    elements.newTranslation,
-    elements.newFurigana
-  );
-  renderWords(currentLang, currentLangData);
+  switchLanguage(currentLang);
 });
-
-// Voice initialization
-window.speechSynthesis.onvoiceschanged = () => {
-  console.log("Voices loaded:", window.speechSynthesis.getVoices().length);
-};

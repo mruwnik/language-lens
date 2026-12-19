@@ -1,16 +1,17 @@
 import { jest } from '@jest/globals';
 
-// Mock browser API
 global.browser = {
     storage: {
         local: {
             get: jest.fn(),
             set: jest.fn().mockResolvedValue()
         }
+    },
+    runtime: {
+        sendMessage: jest.fn()
     }
 };
 
-// Mock the imported modules
 const mockWordDisplay = {
     getDisplayText: jest.fn(data => data.native),
     formatTooltip: jest.fn(data => data.native),
@@ -19,82 +20,25 @@ const mockWordDisplay = {
 
 jest.mock('../lib/wordDisplay.js', () => mockWordDisplay);
 
-// Mock window.speechSynthesis
-global.speechSynthesis = {
-    getVoices: jest.fn().mockReturnValue([]),
-    speak: jest.fn(),
-    cancel: jest.fn()
-};
-
-global.SpeechSynthesisUtterance = jest.fn().mockImplementation(() => ({
-    voice: null,
-    lang: '',
-    rate: 1,
-    pitch: 1,
-    volume: 1
-}));
-
-// Mock alert
-global.alert = jest.fn();
-
-const mockDictionaries = {
-    japaneseDictionary: {
-        words: {
-            hello: {
-                native: 'こんにちは',
-                ruby: 'こんにちは',
-                useKanji: false,
-                viewCount: 0,
-                kanjiViewCounts: {}
-            }
-        },
-        settings: {
-            voice: 'ja-JP',
-            minKanjiViews: 100
+const japaneseDictionary = {
+    words: {
+        hello: {
+            native: 'こんにちは',
+            ruby: 'こんにちは',
+            useKanji: false,
+            viewCount: 0,
+            kanjiViewCounts: {}
         }
     },
-    chineseDictionary: { words: {}, settings: {} },
-    koreanDictionary: { words: {}, settings: {} },
-    spanishDictionary: { words: {}, settings: {} },
-    frenchDictionary: { words: {}, settings: {} },
-    germanDictionary: { words: {}, settings: {} },
-    polishDictionary: { words: {}, settings: {} },
-    welshDictionary: { words: {}, settings: {} },
-    defaultDictionaries: {
-        ja: {
-            words: {
-                hello: {
-                    native: 'こんにちは',
-                    ruby: 'こんにちは',
-                    useKanji: false,
-                    viewCount: 0,
-                    kanjiViewCounts: {}
-                }
-            },
-            settings: {
-                voice: 'ja-JP',
-                minKanjiViews: 100
-            }
-        }
+    settings: {
+        voice: 'ja-JP',
+        minKanjiViews: 100
     }
 };
 
-mockDictionaries.defaultDictionaries = {
-    ja: mockDictionaries.japaneseDictionary,
-    zh: mockDictionaries.chineseDictionary,
-    ko: mockDictionaries.koreanDictionary,
-    es: mockDictionaries.spanishDictionary,
-    fr: mockDictionaries.frenchDictionary,
-    de: mockDictionaries.germanDictionary,
-    pl: mockDictionaries.polishDictionary,
-    cy: mockDictionaries.welshDictionary
-};
+jest.mock('../lib/defaultDictionaries.js', () => ({ defaultDictionaries: { ja: japaneseDictionary } }));
 
-jest.mock('../lib/defaultDictionaries.js', () => mockDictionaries);
-
-// Import all functions to test
 const {
-    getKanjiViewCounts,
     createWord,
     validateNewWord,
     addWord,
@@ -104,49 +48,42 @@ const {
     wordMatchesSearch,
     updateFormPlaceholders,
     handleAddWord,
-    renderWords
+    renderWords,
+    suggestRelatedWords,
+    mergeImportedWords,
 } = require('../src/popup/popup.js');
 
-describe('Pure Functions', () => {
-    describe('getKanjiViewCounts', () => {
-        test.each([
-            [null, {}],
-            [undefined, {}],
-            ['', {}],
-            ['ひらがな', {}],
-            ['漢字', { '漢': 0, '字': 0 }],
-            ['漢字とひらがな', { '漢': 0, '字': 0 }]
-        ])('getKanjiViewCounts(%p) => %p', (input, expected) =>
-            expect(getKanjiViewCounts(input)).toEqual(expected));
-    });
+const XSS = '<img src=x onerror="window.pwned=1">';
 
+let store;
+const useStore = (initial) => {
+    store = initial;
+    browser.storage.local.get.mockImplementation(async key => (key in store ? { [key]: store[key] } : {}));
+    browser.storage.local.set.mockImplementation(async updates => { Object.assign(store, updates); });
+};
+
+describe('Pure Functions', () => {
     describe('createWord', () => {
         test.each([
-            ['ja', 'こんにちは', 'こんにちは', { native: 'こんにちは', ruby: 'こんにちは', viewCount: 0 }],
-            ['ja', 'こんにちは', undefined, { native: 'こんにちは', ruby: undefined, viewCount: 0 }],
-            ['en', 'hello', undefined, { native: 'hello', ruby: undefined, viewCount: 0 }]
-        ])('createWord(%p, %p, %p) => %p', (lang, native, ruby, expected) =>
-            expect(createWord(lang, native, ruby)).toEqual(expected));
+            ['こんにちは', 'こんにちは', { native: 'こんにちは', ruby: 'こんにちは', viewCount: 0 }],
+            ['こんにちは', '', { native: 'こんにちは', viewCount: 0 }],
+            ['hello', undefined, { native: 'hello', viewCount: 0 }]
+        ])('createWord(%p, %p) => %p', (native, ruby, expected) =>
+            expect(createWord(native, ruby)).toEqual(expected));
     });
 
     describe('validateNewWord', () => {
-        const mockAlert = jest.spyOn(window, 'alert').mockImplementation(() => {});
-        const currentLangData = { words: { existing: {} } };
-
-        afterAll(() => mockAlert.mockRestore());
+        const words = { existing: {} };
 
         test.each([
-            ['', 'test', false, MESSAGES.REQUIRED_FIELDS],
-            ['test', '', false, MESSAGES.REQUIRED_FIELDS],
-            ['', '', false, MESSAGES.REQUIRED_FIELDS],
-            ['existing', 'test', false, MESSAGES.WORD_EXISTS],
-            ['new', 'test', true, null]
-        ])('validateNewWord(%p, %p) => %p with alert: %p', (en, translation, expected, alertMessage) => {
-            expect(validateNewWord(en, translation, currentLangData)).toBe(expected);
-            alertMessage 
-                ? expect(mockAlert).toHaveBeenCalledWith(alertMessage)
-                : expect(mockAlert).not.toHaveBeenCalled();
-            mockAlert.mockClear();
+            ['', 'test', MESSAGES.REQUIRED_FIELDS],
+            ['test', '', MESSAGES.REQUIRED_FIELDS],
+            ['', '', MESSAGES.REQUIRED_FIELDS],
+            ['existing', 'test', MESSAGES.WORD_EXISTS],
+            ['constructor', 'test', null],
+            ['new', 'test', null]
+        ])('validateNewWord(%p, %p) => %p', (en, translation, expected) => {
+            expect(validateNewWord(en, translation, words)).toBe(expected);
         });
     });
 
@@ -155,106 +92,113 @@ describe('Pure Functions', () => {
             [[]],
             [[{ value: 'test1' }]],
             [[{ value: 'test1' }, { value: 'test2' }]],
-            [[{ value: 'test1' }, { value: 'test2' }, { value: 'test3' }]]
         ])('clearInputs(...%p) clears all values', (inputs) => {
             clearInputs(...inputs);
             inputs.forEach(input => expect(input.value).toBe(''));
         });
     });
+
+    describe('mergeImportedWords', () => {
+        const existing = {
+            cat: { native: '猫', ruby: 'ねこ', viewCount: 42, kanjiViewCounts: { '猫': 7 } }
+        };
+
+        test('adds valid entries, keeping valid counts and dropping unknown fields', () => {
+            const { words, added } = mergeImportedWords(existing, {
+                dog: { native: '犬', ruby: 'いぬ', viewCount: 3, kanjiViewCounts: { '犬': 2, bad: 'x' }, evil: XSS }
+            });
+            expect(added).toBe(1);
+            expect(words.dog).toEqual({ native: '犬', ruby: 'いぬ', viewCount: 3, kanjiViewCounts: { '犬': 2 } });
+        });
+
+        test('keeps the existing counts on a collision', () => {
+            const { words, updated } = mergeImportedWords(existing, {
+                cat: { native: '猫猫', ruby: 'ねこねこ', viewCount: 0, kanjiViewCounts: {} }
+            });
+            expect(updated).toBe(1);
+            expect(words.cat).toEqual({ native: '猫猫', ruby: 'ねこねこ', viewCount: 42, kanjiViewCounts: { '猫': 7 } });
+        });
+
+        test.each([
+            [null],
+            ['string'],
+            [{}],
+            [{ native: 5 }],
+            [{ native: '' }],
+            [{ native: '犬', ruby: 5 }],
+        ])('skips invalid entry %p', (entry) => {
+            const { words, skipped } = mergeImportedWords(existing, { dog: entry });
+            expect(skipped).toBe(1);
+            expect(words).toEqual(existing);
+        });
+
+        test('does not touch the prototype', () => {
+            const imported = JSON.parse('{"__proto__": {"native": "x"}}');
+            const { words } = mergeImportedWords({}, imported);
+            expect(Object.getPrototypeOf(words)).toBe(Object.prototype);
+            expect(Object.hasOwn(words, '__proto__')).toBe(true);
+        });
+    });
 });
 
 describe('Storage Functions', () => {
-    beforeEach(() => {
-        browser.storage.local.get.mockClear();
-        browser.storage.local.set.mockClear();
-    });
-
     describe('loadLanguageData', () => {
         test.each([
             ['ja', { ja: { words: { test: {} }, settings: { voice: 'ja-JP' } } }, { words: { test: {} }, settings: { voice: 'ja-JP' } }],
-            ['ja', {}, { words: { ...mockDictionaries.defaultDictionaries.ja.words }, settings: { ...mockDictionaries.defaultDictionaries.ja.settings } }],
+            ['ja', {}, { words: japaneseDictionary.words, settings: japaneseDictionary.settings }],
             ['xx', {}, { words: {}, settings: { voice: 'xx-XX' } }]
         ])('loadLanguageData(%p) with storage %p => %p', async (lang, storage, expected) => {
-            browser.storage.local.get.mockResolvedValue(storage);
+            useStore(storage);
             expect(await loadLanguageData(lang)).toEqual(expected);
-            expect(browser.storage.local.get).toHaveBeenCalledWith(lang);
         });
     });
 
     describe('addWord', () => {
-        const mockAlert = jest.spyOn(window, 'alert').mockImplementation(() => {});
-        
-        beforeEach(() => {
-            browser.storage.local.set.mockResolvedValue();
-            mockAlert.mockClear();
+        test('adds to what is in storage, not a stale copy', async () => {
+            useStore({ ja: { words: { existing: { native: 'x', viewCount: 9 } }, settings: { voice: 'ja-JP' } } });
+            expect(await addWord('ja', 'test', 'テスト', 'てすと')).toEqual({ error: null });
+            expect(store.ja).toEqual({
+                words: {
+                    existing: { native: 'x', viewCount: 9 },
+                    test: { native: 'テスト', ruby: 'てすと', viewCount: 0 }
+                },
+                settings: { voice: 'ja-JP' }
+            });
         });
 
-        afterAll(() => mockAlert.mockRestore());
+        test('never overwrites an existing word', async () => {
+            const existing = { native: 'テスト', ruby: 'てすと', viewCount: 50, kanjiViewCounts: { '漢': 3 } };
+            useStore({ ja: { words: { test: existing }, settings: {} } });
+            expect(await addWord('ja', 'test', 'テスト2', 'てすと2')).toEqual({ error: MESSAGES.WORD_EXISTS });
+            expect(store.ja.words.test).toBe(existing);
+            expect(browser.storage.local.set).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('suggestRelatedWords', () => {
+        const words = { cat: { native: '猫', ruby: 'ねこ', viewCount: 1 } };
+
+        test('sends the current words', async () => {
+            browser.runtime.sendMessage.mockResolvedValue({ newWords: { dog: { native: '犬', ruby: 'いぬ' } } });
+            expect(await suggestRelatedWords('ja', words)).toEqual([{ en: 'dog', native: '犬', ruby: 'いぬ' }]);
+            expect(browser.runtime.sendMessage).toHaveBeenCalledWith({
+                type: 'REQUEST_NEW_WORDS',
+                payload: { currentWords: [{ en: 'cat', native: '猫', ruby: 'ねこ', viewCount: 1 }], language: 'ja' }
+            });
+        });
 
         test.each([
-            [
-                'ja',
-                { words: {}, settings: { voice: 'ja-JP' } },
-                'test',
-                'テスト',
-                'てすと',
-                true,
-                {
-                    words: {
-                        test: {
-                            native: 'テスト',
-                            ruby: 'てすと',
-                            viewCount: 0
-                        }
-                    },
-                    settings: { voice: 'ja-JP' }
-                }
-            ],
-            [
-                'ja',
-                {
-                    words: { existing: { native: 'existing', viewCount: 0 } },
-                    settings: { voice: 'ja-JP', someOption: true }
-                },
-                'test',
-                'テスト',
-                'てすと',
-                true,
-                {
-                    words: {
-                        existing: { native: 'existing', viewCount: 0 },
-                        test: {
-                            native: 'テスト',
-                            ruby: 'てすと',
-                            viewCount: 0
-                        }
-                    },
-                    settings: { voice: 'ja-JP', someOption: true }
-                }
-            ],
-            [
-                'ja',
-                { 
-                    words: { test: { native: 'テスト', ruby: 'てすと' } },
-                    settings: { voice: 'ja-JP' }
-                },
-                'test',
-                'テスト2',
-                'てすと2',
-                false,
-                null
-            ]
-        ])('addWord(%p, %p, %p, %p, %p) => %p with expected data %p', 
-            async (lang, currentData, word, translation, ruby, expectedSuccess, expectedData) => {
-                const success = await addWord(lang, currentData, word, translation, ruby);
-                expect(success).toBe(expectedSuccess);
-                
-                if (expectedData) {
-                    expect(browser.storage.local.set).toHaveBeenCalledWith({
-                        [lang]: expectedData
-                    });
-                }
-            });
+            [undefined, MESSAGES.SUGGESTION_ERROR],
+            [{ newWords: {}, error: 'Daily token limit exceeded' }, 'Daily token limit exceeded'],
+            [{ newWords: { cat: { native: '猫' }, bad: { native: 1 } } }, MESSAGES.NO_NEW_SUGGESTIONS],
+        ])('response %p rejects with %p', async (response, message) => {
+            browser.runtime.sendMessage.mockResolvedValue(response);
+            await expect(suggestRelatedWords('ja', words)).rejects.toThrow(message);
+        });
+
+        test('needs some words first', async () => {
+            await expect(suggestRelatedWords('ja', {})).rejects.toThrow(MESSAGES.NO_WORDS_FOR_SUGGESTIONS);
+        });
     });
 });
 
@@ -263,8 +207,6 @@ describe('Search Functions', () => {
         const wordData = {
             native: '漢字',
             ruby: 'かんじ',
-            hiragana: 'かんじ',
-            kanji: '漢字'
         };
 
         test.each([
@@ -285,261 +227,157 @@ describe('Search Functions', () => {
 });
 
 describe('DOM Functions', () => {
-    let container;
-    let speakWord;
-
-    beforeEach(() => {
-        container = document.createElement('div');
-        container.id = 'wordList';
-        document.body.appendChild(container);
-        speakWord = jest.fn();
-        global.speakWord = speakWord;
-    });
-
-    afterEach(() => {
-        document.body.removeChild(container);
-        delete global.speakWord;
-    });
-
     describe('updateFormPlaceholders', () => {
-        test('configures form for Japanese', () => {
-            // Setup
-            container.innerHTML = `
+        test.each([
+            ['ja', 'block', 'repeat(4, 1fr)'],
+            ['es', 'none', 'repeat(3, 1fr)'],
+        ])('configures form for %p', (lang, display, columns) => {
+            document.body.innerHTML = `
                 <div class="add-word-form">
                     <input id="newTranslation" />
                     <input id="newFurigana" />
                 </div>
             `;
-            const newTranslation = container.querySelector('#newTranslation');
-            const newFurigana = container.querySelector('#newFurigana');
+            const newTranslation = document.querySelector('#newTranslation');
+            const newFurigana = document.querySelector('#newFurigana');
 
-            // Test
-            updateFormPlaceholders('ja', newTranslation, newFurigana);
+            updateFormPlaceholders(lang, newTranslation, newFurigana);
 
-            // Assert
-            expect(newFurigana.style.display).toBe('block');
-            expect(container.querySelector('.add-word-form').style.gridTemplateColumns)
-                .toBe('repeat(4, 1fr)');
-        });
-
-        test('configures form for non-Japanese', () => {
-            // Setup
-            container.innerHTML = `
-                <div class="add-word-form">
-                    <input id="newTranslation" />
-                    <input id="newFurigana" />
-                </div>
-            `;
-            const newTranslation = container.querySelector('#newTranslation');
-            const newFurigana = container.querySelector('#newFurigana');
-
-            // Test
-            updateFormPlaceholders('es', newTranslation, newFurigana);
-
-            // Assert
-            expect(newFurigana.style.display).toBe('none');
-            expect(container.querySelector('.add-word-form').style.gridTemplateColumns)
-                .toBe('repeat(3, 1fr)');
+            expect(newFurigana.style.display).toBe(display);
+            expect(document.querySelector('.add-word-form').style.gridTemplateColumns).toBe(columns);
         });
     });
 
     describe('handleAddWord', () => {
         beforeEach(() => {
-            browser.storage.local.set.mockResolvedValue();
-            jest.spyOn(window, 'alert').mockImplementation(() => {});
-        });
-
-        afterEach(() => {
-            window.alert.mockRestore();
+            document.body.innerHTML = '<div id="status"></div><div id="wordList"></div>';
         });
 
         test('successfully adds word and clears inputs', async () => {
-            // Setup
+            useStore({ ja: { words: {}, settings: {} } });
             const inputs = {
                 newEnglish: { value: 'test' },
                 newTranslation: { value: 'テスト' },
                 newFurigana: { value: 'てすと' }
             };
-            const currentLangData = { words: {} };
 
-            // Test
-            await handleAddWord('ja', currentLangData, inputs);
+            await handleAddWord('ja', inputs);
 
-            // Assert
             expect(inputs.newEnglish.value).toBe('');
             expect(inputs.newTranslation.value).toBe('');
             expect(inputs.newFurigana.value).toBe('');
-            expect(browser.storage.local.set).toHaveBeenCalled();
+            expect(store.ja.words.test).toEqual({ native: 'テスト', ruby: 'てすと', viewCount: 0 });
         });
 
-        test('handles failed word addition', async () => {
-            // Setup
+        test('shows an inline error when the word is invalid', async () => {
+            useStore({ ja: { words: {}, settings: {} } });
             const inputs = {
                 newEnglish: { value: '' },
                 newTranslation: { value: 'テスト' },
                 newFurigana: { value: 'てすと' }
             };
-            const currentLangData = { words: {} };
 
-            // Test
-            await handleAddWord('ja', currentLangData, inputs);
+            await handleAddWord('ja', inputs);
 
-            // Assert
-            expect(inputs.newEnglish.value).toBe('');
             expect(browser.storage.local.set).not.toHaveBeenCalled();
-            expect(window.alert).toHaveBeenCalledWith(MESSAGES.REQUIRED_FIELDS);
+            expect(document.getElementById('status').textContent).toBe(MESSAGES.REQUIRED_FIELDS);
+            expect(window.alert).not.toHaveBeenCalled();
         });
     });
 
     describe('renderWords', () => {
-        let container;
         let wordList;
-        let header;
-        let getElementByIdSpy;
 
         beforeEach(() => {
-            container = document.createElement('div');
-            container.className = 'container word-list';
-            
-            header = document.createElement('div');
-            header.className = 'word-item word-header';
-            header.innerHTML = `
-                <div>English</div>
-                <div>Reading</div>
-                <div>Use Kanji</div>
-                <div></div>
-                <div></div>
+            document.body.innerHTML = `
+                <div class="word-list">
+                    <div class="word-item word-header"></div>
+                    <div id="wordList"></div>
+                </div>
             `;
-            
-            wordList = document.createElement('div');
-            wordList.id = 'wordList';
-            
-            container.appendChild(header);
-            container.appendChild(wordList);
-            document.body.appendChild(container);
-            
-            // Mock getElementById to return our test element
-            getElementByIdSpy = jest.spyOn(document, 'getElementById').mockImplementation((id) => {
-                if (id === 'wordList') return wordList;
-                return null;
-            });
-            
-            // Reset mock implementations
+            wordList = document.getElementById('wordList');
             mockWordDisplay.getDisplayText.mockImplementation(data => data.native);
             mockWordDisplay.formatTooltip.mockImplementation(data => data.native);
-            mockWordDisplay.speakWord.mockClear();
-            browser.storage.local.set.mockClear();
-            browser.storage.local.get.mockClear();
         });
 
-        afterEach(() => {
-            document.body.removeChild(container);
-            getElementByIdSpy.mockRestore();
-            jest.clearAllMocks();
-        });
+        const kanjiData = {
+            words: { test: { native: '漢字', ruby: 'かんじ', useKanji: true } },
+            settings: { showKanji: true, voice: 'ja-JP' }
+        };
 
         test('renders words correctly', () => {
-            const currentLang = 'ja';
-            const currentLangData = {
-                words: {
-                    'test': {
-                        native: '漢字',
-                        ruby: 'かんじ',
-                        useKanji: true
-                    }
-                },
-                settings: { showKanji: true }
-            };
-
-            renderWords(currentLang, currentLangData);
-
-            // Wait for any async operations to complete
-            jest.runAllTimers();
+            renderWords('ja', kanjiData);
 
             const wordItems = Array.from(wordList.children);
             expect(wordItems.length).toBe(1);
-            
             const wordItem = wordItems[0];
-            expect(wordItem.children[0].textContent.trim()).toBe('test');
-            expect(wordItem.children[1].textContent.trim()).toBe('漢字');
+            expect(wordItem.children[0].textContent).toBe('test');
+            expect(wordItem.children[1].textContent).toBe('漢字');
             expect(wordItem.querySelector('.kanji-toggle')).toBeTruthy();
             expect(wordItem.querySelector('.delete-btn')).toBeTruthy();
             expect(wordItem.querySelector('.speak-btn')).toBeTruthy();
         });
 
+        test('renders furigana as ruby elements', () => {
+            mockWordDisplay.getDisplayText.mockImplementation(d => `<ruby>${d.native}<rt>${d.ruby}</rt></ruby>`);
+            renderWords('ja', kanjiData);
+            const ruby = wordList.querySelector('ruby');
+            expect(ruby.firstChild.textContent).toBe('漢字');
+            expect(ruby.querySelector('rt').textContent).toBe('かんじ');
+        });
+
+        test('treats word data as text, not HTML', () => {
+            mockWordDisplay.getDisplayText.mockImplementation(d => `<ruby>${d.native}<rt>${d.ruby}</rt></ruby>`);
+            renderWords('ja', { words: { [XSS]: { native: XSS, ruby: XSS } }, settings: {} });
+
+            expect(document.querySelector('img')).toBeNull();
+            const row = wordList.children[0];
+            expect(row.children[0].textContent).toBe(XSS);
+            expect(row.querySelector('rt').textContent).toBe(XSS);
+        });
+
+        test('builds the header', () => {
+            renderWords('ja', kanjiData);
+            const header = document.querySelector('.word-header');
+            expect(header.children[1].textContent).toContain('Reading');
+            expect(header.querySelector('.kanji-toggle')).toBeTruthy();
+        });
+
         test('handles empty word list', () => {
-            const currentLang = 'ja';
-            const currentLangData = {
-                words: {},
-                settings: { showKanji: true }
-            };
-
-            renderWords(currentLang, currentLangData);
-
-            // Wait for any async operations to complete
-            jest.runAllTimers();
-
-            const wordItems = Array.from(wordList.children);
-            expect(wordItems.length).toBe(0);
+            renderWords('ja', { words: {}, settings: {} });
+            expect(wordList.children.length).toBe(0);
         });
 
         test('filters words by search term', () => {
-            const currentLang = 'ja';
-            const currentLangData = {
+            renderWords('ja', {
                 words: {
-                    'test': {
-                        native: '漢字',
-                        ruby: 'かんじ',
-                        useKanji: true
-                    },
-                    'hello': {
-                        native: 'こんにちは',
-                        ruby: 'こんにちは',
-                        useKanji: true
-                    }
+                    test: { native: '漢字', ruby: 'かんじ' },
+                    hello: { native: 'こんにちは', ruby: 'こんにちは' }
                 },
-                settings: { showKanji: true }
-            };
-
-            renderWords(currentLang, currentLangData, 'test');
-
-            // Wait for any async operations to complete
-            jest.runAllTimers();
+                settings: {}
+            }, 'test');
 
             const wordItems = Array.from(wordList.children);
             expect(wordItems.length).toBe(1);
-            expect(wordItems[0].children[0].textContent.trim()).toBe('test');
-            expect(wordItems[0].children[1].textContent.trim()).toBe('漢字');
+            expect(wordItems[0].children[0].textContent).toBe('test');
         });
 
-        test('adds event listeners', () => {
-            const currentLang = 'ja';
-            const currentLangData = {
-                words: {
-                    'test': {
-                        native: '漢字',
-                        ruby: 'かんじ',
-                        useKanji: true
-                    }
-                },
-                settings: { 
-                    showKanji: true,
-                    voice: 'ja-JP',
-                    minKanjiViews: 100
-                }
-            };
+        test('speak button speaks the word', () => {
+            renderWords('ja', kanjiData);
+            wordList.querySelector('.speak-btn').click();
+            expect(mockWordDisplay.speakWord).toHaveBeenCalledWith('漢字', 'ja-JP');
+        });
 
-            renderWords(currentLang, currentLangData);
+        test('deleting shows an undo message that is text, not HTML', async () => {
+            useStore({ ja: { words: { [XSS]: { native: 'x' } }, settings: {} } });
+            renderWords('ja', store.ja);
 
-            // Wait for any async operations to complete
-            jest.runAllTimers();
+            wordList.querySelector('.delete-btn').click();
+            await new Promise(resolve => setTimeout(resolve, 0));
 
-            const wordItems = Array.from(wordList.children);
-            const speakBtn = wordItems[0].querySelector('.speak-btn');
-            expect(speakBtn).toBeTruthy();
-
-            speakBtn.click();
-            expect(mockWordDisplay.speakWord).toHaveBeenCalledWith('漢字', currentLangData.settings.voice);
+            expect(store.ja.words).toEqual({});
+            expect(document.querySelector('img')).toBeNull();
+            expect(document.querySelector('.undo-message span').textContent).toBe(`"${XSS}" deleted`);
         });
     });
-}); 
+});

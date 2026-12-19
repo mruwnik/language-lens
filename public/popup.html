@@ -632,10 +632,46 @@
     .action-btn:hover {
       background: #5a6268;
     }
+
+    body.in-tab {
+      margin: 0 auto;
+    }
+
+    .model-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    .model-row select {
+      flex: 1;
+    }
+
+    .status:empty {
+      display: none;
+    }
+
+    .status {
+      padding: 8px 12px;
+      margin-bottom: 12px;
+      border-radius: 4px;
+      background: #f8d7da;
+      color: #721c24;
+    }
+
+    .status.warning {
+      background: #fff3cd;
+      color: #856404;
+    }
+
+    .status.success {
+      background: #d4edda;
+      color: #155724;
+    }
   </style>
 </head>
 <body>
   <div id="limitAlerts" class="limit-alerts"></div>
+  <div id="status" class="status" role="status" aria-live="polite"></div>
 
   <div class="section api-section">
     <details id="LLMDetails">
@@ -652,16 +688,29 @@
             </select>
           </div>
           
-          <div class="setting-group">
-            <label for="llmModel">Model</label>
-            <select id="llmModel" class="setting-select">
-              <!-- Will be populated based on provider -->
-            </select>
+          <div class="setting-group" id="baseUrlGroup" hidden>
+            <label for="baseUrl">Server URL</label>
+            <input type="url" id="baseUrl" placeholder="http://localhost:5000" autocomplete="off" spellcheck="false" />
+            <span class="setting-help">OpenAI-compatible server root; requests go to /v1/chat/completions.</span>
           </div>
 
           <div class="setting-group">
             <label for="apiKey">API Key</label>
             <input type="password" id="apiKey" placeholder="Enter API key..." autocomplete="off" spellcheck="false" />
+          </div>
+
+          <div class="setting-group">
+            <label for="llmModel">Model</label>
+            <div class="model-row">
+              <select id="llmModel" class="setting-select"></select>
+              <button id="refreshModels" class="action-btn" title="Reload the provider's model list">Refresh</button>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <label for="suggestionModel">Model for word suggestions</label>
+            <select id="suggestionModel" class="setting-select"></select>
+            <span class="setting-help">Suggestions are rare, so a stronger model is affordable here.</span>
           </div>
 
           <div class="setting-group">
@@ -757,6 +806,7 @@
       <div class="word-actions">
         <button id="exportWords" class="action-btn">Export Words</button>
         <button id="importWords" class="action-btn">Import Words</button>
+        <input type="file" id="importFile" accept=".json,application/json" hidden />
       </div>
     </div>
     <div class="word-list">
@@ -784,7 +834,6 @@
     <button id="suggestWords" class="suggest-btn">Suggest Related Words</button>
   </div>
 
-  <script src="defaultDictionaries.js" type="module"></script>
   <script src="popup.js" type="module"></script>
 </body>
 </html>
