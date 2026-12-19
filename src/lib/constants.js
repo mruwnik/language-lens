@@ -19,3 +19,7 @@ export const DEFAULT_MODELS = {
 export const FALLBACK_MODELS = {
   [LLM_PROVIDERS.ANTHROPIC]: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5']
 };
+
+// Unused; only keeps background.js/llmProviders.js building until the pipeline
+// branch (which drops their imports in favour of settings.suggestionModel) lands.
+export const BEST_MODELS = {};

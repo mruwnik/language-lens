@@ -1,5 +1,8 @@
 import { jest } from '@jest/globals';
 
+// jsdom lacks it; browsers have it.
+AbortSignal.timeout ??= () => new AbortController().signal;
+
 global.browser = {
     storage: {
         local: {
@@ -51,6 +54,7 @@ const {
     renderWords,
     suggestRelatedWords,
     mergeImportedWords,
+    populateModels,
 } = require('../src/popup/popup.js');
 
 const XSS = '<img src=x onerror="window.pwned=1">';
@@ -58,7 +62,8 @@ const XSS = '<img src=x onerror="window.pwned=1">';
 let store;
 const useStore = (initial) => {
     store = initial;
-    browser.storage.local.get.mockImplementation(async key => (key in store ? { [key]: store[key] } : {}));
+    browser.storage.local.get.mockImplementation(async keys => Object.fromEntries(
+        [keys].flat().filter(key => key in store).map(key => [key, store[key]])));
     browser.storage.local.set.mockImplementation(async updates => { Object.assign(store, updates); });
 };
 
@@ -199,6 +204,55 @@ describe('Storage Functions', () => {
         test('needs some words first', async () => {
             await expect(suggestRelatedWords('ja', {})).rejects.toThrow(MESSAGES.NO_WORDS_FOR_SUGGESTIONS);
         });
+    });
+});
+
+describe('populateModels', () => {
+    beforeEach(() => {
+        document.body.innerHTML = `
+            <select id="llmProvider"><option value="anthropic"></option><option value="openai"></option></select>
+            <select id="llmModel"></select>
+            <select id="suggestionModel"></select>
+            <div id="status"></div>
+        `;
+        global.fetch = jest.fn();
+        browser.runtime.sendMessage.mockResolvedValue({});
+    });
+
+    const listModels = (...ids) => ({ ok: true, json: async () => ({ data: ids.map(id => ({ id })), has_more: false }) });
+
+    test('replaces a model the provider no longer serves and keeps a served suggestion model', async () => {
+        useStore({ llmProvider: 'anthropic', anthropicApiKey: 'k', llmModel: 'claude-3-haiku-20240307', suggestionModel: 'claude-opus-5-5' });
+        fetch.mockResolvedValue(listModels('claude-opus-5-5', 'claude-haiku-5-5'));
+
+        expect(await populateModels('anthropic')).toBe('claude-haiku-5-5');
+        expect(store.llmModel).toBe('claude-haiku-5-5');
+        expect(store.suggestionModel).toBe('claude-opus-5-5');
+        expect(document.getElementById('llmModel').value).toBe('claude-haiku-5-5');
+        expect(document.getElementById('suggestionModel').value).toBe('claude-opus-5-5');
+    });
+
+    test('keeps saved models when the list could not be fetched', async () => {
+        useStore({ llmProvider: 'openai', openaiApiKey: 'k', llmModel: 'some-model', suggestionModel: 'big-model' });
+        fetch.mockResolvedValue({ ok: false, status: 500 });
+        document.getElementById('llmProvider').value = 'openai';
+
+        expect(await populateModels('openai')).toBe('some-model');
+        expect(store).toMatchObject({ llmModel: 'some-model', suggestionModel: 'big-model' });
+        expect(document.getElementById('suggestionModel').value).toBe('big-model');
+    });
+
+    test('ignores the result if the provider changed meanwhile', async () => {
+        useStore({ llmProvider: 'openai', openaiApiKey: 'k', llmModel: 'gpt-x' });
+        fetch.mockImplementation(async () => {
+            document.getElementById('llmProvider').value = 'anthropic';
+            return { ok: true, json: async () => ({ data: [{ id: 'gpt-y-mini', created: 1 }] }) };
+        });
+        document.getElementById('llmProvider').value = 'openai';
+
+        await populateModels('openai');
+        expect(store.llmModel).toBe('gpt-x');
+        expect(document.getElementById('llmModel').children.length).toBe(0);
     });
 });
 

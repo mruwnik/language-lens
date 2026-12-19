@@ -1,4 +1,7 @@
 import { jest } from '@jest/globals';
+
+// jsdom lacks it; browsers have it.
+AbortSignal.timeout ??= () => new AbortController().signal;
 import {
     loadLlmSettings,
     saveLlmSettings,

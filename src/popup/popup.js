@@ -20,6 +20,7 @@ export const MESSAGES = {
   IMPORT_ERROR: "Error importing words. Please check the file format.",
   EXPORT_ERROR: "Error exporting words.",
   INVALID_URL: "Base URL must be a full http(s) URL.",
+  PERMISSION_NEEDED: "Click Refresh to allow access to this server.",
   PERMISSION_DENIED: "Access to that server wasn't granted. If this popup closed, use the settings page (Import Words opens it).",
 };
 
@@ -260,7 +261,7 @@ const fillSelect = (select, options, value) => {
   select.value = value;
 };
 
-async function populateModels(provider, { force = false } = {}) {
+export async function populateModels(provider, { force = false } = {}) {
   const settings = await loadLlmSettings();
   const { suggestionModel = "" } = await browser.storage.local.get("suggestionModel");
   const { models, live, error } = await getAvailableModels(provider, {
@@ -268,6 +269,8 @@ async function populateModels(provider, { force = false } = {}) {
     baseUrl: settings.baseUrl,
     force,
   });
+  // A slower fetch for a previously selected provider must not win.
+  if (document.getElementById("llmProvider").value !== provider) return undefined;
   if (error) showStatus(`Couldn't load ${provider} models (${error}).`);
 
   let model = settings.llmProvider === provider ? settings.llmModel : undefined;
@@ -276,11 +279,12 @@ async function populateModels(provider, { force = false } = {}) {
     model = pickDefaultModel(provider, models);
   }
   const options = model && !models.includes(model) ? [model, ...models] : models;
-  const suggestion = options.includes(suggestionModel) ? suggestionModel : "";
+  const suggestion = !live || options.includes(suggestionModel) ? suggestionModel : "";
+  const suggestionOptions = suggestion && !options.includes(suggestion) ? [suggestion, ...options] : options;
 
   fillSelect(document.getElementById("llmModel"), options.map(m => [m, m]), model ?? "");
   fillSelect(document.getElementById("suggestionModel"),
-    [["", "Same as main model"], ...options.map(m => [m, m])], suggestion);
+    [["", "Same as main model"], ...suggestionOptions.map(m => [m, m])], suggestion);
 
   if (model !== settings.llmModel || suggestion !== suggestionModel) {
     await saveLlmSettings({ llmModel: model ?? "", suggestionModel: suggestion });
@@ -295,11 +299,15 @@ const showProviderFields = (provider) => {
   document.getElementById("apiKey").placeholder = isOpenWebUI ? "Optional" : "Enter API key...";
 };
 
+const originPattern = (url) => {
+  const { protocol, hostname } = new URL(url);
+  return `${protocol}//${hostname}/*`;
+};
+
 // Must be called synchronously from a user gesture, or the browser refuses.
 const requestOriginPermission = (url) => {
   try {
-    const { protocol, hostname } = new URL(url);
-    return browser.permissions.request({ origins: [`${protocol}//${hostname}/*`] });
+    return browser.permissions.request({ origins: [originPattern(url)] });
   } catch {
     return Promise.resolve(false);
   }
@@ -370,6 +378,10 @@ async function initializeLlmSettings(elements, onModelChange) {
     }
     await saveLlmSettings({ baseUrl });
     notifySettingsChanged();
+    if (!(await browser.permissions.contains({ origins: [originPattern(baseUrl)] }))) {
+      showStatus(MESSAGES.PERMISSION_NEEDED, "warning");
+      return;
+    }
     onModelChange(await populateModels(currentProvider(), { force: true }));
   }, 800));
 
@@ -379,8 +391,11 @@ async function initializeLlmSettings(elements, onModelChange) {
       ? requestOriginPermission(elements.baseUrl.value)
       : Promise.resolve(true);
     granted.then(async (ok) => {
-      if (!ok) showStatus(MESSAGES.PERMISSION_DENIED);
-      onModelChange(await populateModels(provider, { force: true }));
+      if (ok) {
+        onModelChange(await populateModels(provider, { force: true }));
+      } else {
+        showStatus(MESSAGES.PERMISSION_DENIED);
+      }
     });
   });
 
@@ -664,15 +679,13 @@ export const mergeImportedWords = (existing, imported) => {
   return { words: Object.fromEntries(words), added, updated, skipped };
 };
 
-async function importWords(file, fallbackLang) {
+async function importWords(file, fallbackLang, knownLangs) {
   try {
     const importData = JSON.parse(await file.text());
     if (!isPlainObject(importData) || !isPlainObject(importData.words)) {
       throw new Error("Invalid file format");
     }
-    const lang = typeof importData.language === "string" && /^[a-z]{2,3}$/.test(importData.language)
-      ? importData.language
-      : fallbackLang;
+    const lang = knownLangs.includes(importData.language) ? importData.language : fallbackLang;
 
     let result;
     await updateLanguageData(lang, (data) => {
@@ -744,13 +757,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   const inTab = Boolean(await browser.tabs?.getCurrent?.());
   document.body.classList.toggle("in-tab", inTab);
 
-  const selectedDays = () => parseInt(elements.timeRange.value) || 7;
-  const showUsage = (model) => updateTokenHistogram(model, selectedDays());
-
-  const model = await initializeLlmSettings(elements, showUsage);
-  showUsage(model);
-  elements.timeRange.addEventListener("change", () => showUsage(elements.llmModel.value));
-
   const { lastLanguage } = await browser.storage.local.get("lastLanguage");
   let currentLang = lastLanguage || "ja";
 
@@ -785,9 +791,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     const [file] = e.target.files;
     e.target.value = "";
     if (!file) return;
-    const lang = await importWords(file, currentLang);
+    const knownLangs = [...elements.langSelect.options].map(option => option.value);
+    const lang = await importWords(file, currentLang, knownLangs);
     if (lang) switchLanguage(lang);
   });
 
   switchLanguage(currentLang);
+
+  // Not awaited: the word list must not wait on a slow models endpoint.
+  const showUsage = (model) => updateTokenHistogram(model, parseInt(elements.timeRange.value) || 7);
+  elements.timeRange.addEventListener("change", () => showUsage(elements.llmModel.value));
+  initializeLlmSettings(elements, showUsage).then(showUsage);
 });

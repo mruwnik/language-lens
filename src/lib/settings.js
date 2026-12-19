@@ -7,6 +7,7 @@ import {
 } from './constants.js';
 
 const MODEL_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const FETCH_TIMEOUT_MS = 10_000;
 
 export async function loadKey(provider) {
   const key = `${provider}ApiKey`;
@@ -58,7 +59,7 @@ export async function saveLlmSettings({ apiKey, baseUrl, ...updates }) {
 }
 
 async function getJson(url, headers = {}) {
-  const response = await fetch(url, { headers });
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
   if (!response.ok) {
     throw new Error(`${response.status} from ${new URL(url).host}`);
   }
