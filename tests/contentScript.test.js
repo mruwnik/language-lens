@@ -12,6 +12,7 @@ let ports;
 let reply;
 let observed;
 let far;
+let ratio;
 
 const rewriteAll = ({ text, candidates }, vocab) => {
     const segments = [];
@@ -43,6 +44,7 @@ beforeEach(() => {
     ports = [];
     observed = new Map();
     far = new Set();
+    ratio = undefined;
     // Rewrites every candidate it is offered, unless a test says otherwise.
     reply = (port, { sentences, vocab }) => setTimeout(() => {
         port.deliver({ type: 'PARTIAL_RESULT', rewrites: Object.fromEntries(sentences.map(s => [s.id, rewriteAll(s, vocab)])) });
@@ -54,7 +56,7 @@ beforeEach(() => {
         observe(el) {
             if (observed.has(el)) return;
             observed.set(el, this);
-            setTimeout(() => observed.get(el) === this && this.cb([{ target: el, isIntersecting: !far.has(el) }]));
+            setTimeout(() => observed.get(el) === this && this.cb([{ target: el, isIntersecting: !far.has(el), intersectionRatio: ratio }]));
         }
         unobserve(el) { observed.delete(el); }
         disconnect() { [...observed].forEach(([el, io]) => io === this && observed.delete(el)); }
@@ -136,6 +138,39 @@ test('wrong here shows the sentence in English, records it, and that word is nev
     const last = requests().at(-1).payload.sentences.find(x => x.text === 'I eat fish.');
     expect(last.candidates.map(c => c.key)).toEqual(['fish']);
     expect(visible(p)).toBe('I eat 魚.');
+});
+
+test('after ten minutes of reading, a review card asks about words this page showed', async () => {
+    ratio = 1;
+    document.hasFocus = () => true;
+    storage.ja.words = { eat: { native: '食べる', ruby: 'たべる' }, fish: { native: '魚' }, cat: { native: '猫' } };
+    browser.runtime.sendMessage.mockImplementation(async m => (m.type === 'REVIEW_SLOT' ? { ok: true } : {}));
+    document.body.innerHTML = '<p>I eat fish. The cat sat.</p>';
+    await start();
+    await advance(2000); // seen for a second
+    for (let minute = 0; minute < 10; minute++) {
+        document.dispatchEvent(new Event('scroll'));
+        await advance(60000);
+    }
+    await advance(2000);
+    const host = document.body.lastElementChild;
+    expect(host.tagName).toBe('DIV');
+    expect(host.shadowRoot).toBeNull(); // closed
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: 'REVIEW_SLOT', now: expect.any(Number) });
+});
+
+test('no card when fewer than three words were shown', async () => {
+    ratio = 1;
+    document.hasFocus = () => true;
+    browser.runtime.sendMessage.mockImplementation(async m => (m.type === 'REVIEW_SLOT' ? { ok: true } : {}));
+    document.body.innerHTML = '<p>I eat fish.</p>';
+    await start();
+    for (let minute = 0; minute < 12; minute++) {
+        document.dispatchEvent(new Event('scroll'));
+        await advance(60000);
+    }
+    expect(browser.runtime.sendMessage.mock.calls.some(([m]) => m.type === 'REVIEW_SLOT')).toBe(false);
+    expect(document.body.lastElementChild.tagName).toBe('P');
 });
 
 test('English stays until the answer comes, however long it takes', async () => {

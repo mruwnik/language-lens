@@ -1,12 +1,13 @@
 import '../lib/browser.js';
 import { TOOLTIP_STYLES } from './styles.js';
 import { buildMatcher } from '../lib/textProcessing.js';
-import { loadVocab, onVocabChanged, recordEvents, eligibleKeys, flushEvents, isBlocked, markWrongHere, learnReading } from '../lib/vocab.js';
+import { loadVocab, onVocabChanged, recordEvents, eligibleKeys, flushEvents, isBlocked, markWrongHere, learnReading, recordReview, takeReviewSlot } from '../lib/vocab.js';
 import { speakWord } from '../lib/wordDisplay.js';
 import { shouldProcessDomain } from '../lib/settings.js';
-import { textHolders, takeText, releaseText, renderNode, restoreOriginals, resetProcessed, endHover } from './dom.js';
+import { textHolders, takeText, releaseText, renderNode, restoreOriginals, resetProcessed, endHover, wordContext } from './dom.js';
 import { planNodes, piecesFor } from './pipeline.js';
 import { createSeenTracker } from './seen.js';
+import { createActiveTimer, pickReviewWords, showReviewCard, MIN_WORDS } from './reviewCard.js';
 
 const NEAR_MARGIN = '100%';
 const DWELL_MS = 300;
@@ -17,13 +18,30 @@ let vocab = { lang: 'ja', words: {}, settings: {} };
 let matcher = () => [];
 let rank = () => undefined;
 
-const seen = createSeenTracker(el => recordEvents(vocab.lang, [{ key: el.dataset.key, event: 'shown' }]));
+// For the review card: words seen here, with the sentence they were first seen in.
+const shownHere = new Map();
+const hoveredHere = new Set();
+
+const seen = createSeenTracker(el => {
+    const key = el.dataset.key;
+    recordEvents(vocab.lang, [{ key, event: 'shown' }]);
+    if (!shownHere.has(key) && wordContext(el)) shownHere.set(key, wordContext(el));
+});
+
+const offerReview = async () => {
+    const picked = pickReviewWords({ shown: shownHere, words: vocab.words, hovered: hoveredHere });
+    if (picked.length < MIN_WORDS || !(await takeReviewSlot())) return;
+    showReviewCard(picked, { settings: vocab.settings, onAnswer: (key, grade) => recordReview(vocab.lang, key, grade) });
+};
 
 const renderContext = () => ({
     words: vocab.words,
     settings: vocab.settings,
     onWord: el => seen.watch(el),
-    onAsk: key => recordEvents(vocab.lang, [{ key, event: 'asked' }]),
+    onAsk: key => {
+        hoveredHere.add(key);
+        recordEvents(vocab.lang, [{ key, event: 'asked' }]);
+    },
     onKnew: key => recordEvents(vocab.lang, [{ key, event: 'good' }]),
     onWrongHere: (key, sentence, fromLlm) => markWrongHere(vocab.lang, key, sentence, fromLlm),
     onReading: (key, reading) => learnReading(vocab.lang, key, reading),
@@ -223,6 +241,7 @@ const initialize = async () => {
     }
     reprocessAll(await loadVocab());
     onVocabChanged(reprocessAll);
+    createActiveTimer({ onThreshold: () => offerReview().catch(err => console.error('Review card failed:', err)) });
     window.addEventListener('pagehide', () => {
         endHover();
         flushEvents();

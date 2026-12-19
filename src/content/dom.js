@@ -74,7 +74,7 @@ const el = (tag, className, text) => {
     return node;
 };
 
-const displayElement = parts => {
+export const displayElement = parts => {
     if (!parts.reading) return document.createTextNode(parts.text ?? '');
     const frag = document.createDocumentFragment();
     rubySegments(parts.base, parts.reading).forEach(({ text, reading }) => {
@@ -100,6 +100,10 @@ const speakerIcon = () => {
     svg.appendChild(path);
     return svg;
 };
+
+// word element -> {sentence, surface}: the English it stands in.
+const contexts = new WeakMap();
+export const wordContext = el => contexts.get(el);
 
 // Reading the tooltip takes this long; a brush past with the mouse isn't asking.
 export const ASK_HOVER_MS = 400;
@@ -181,6 +185,7 @@ const wordElement = (key, original, form, sentence, ctx) => {
     span.addEventListener('mouseleave', () => {
         if (hovering?.key === key) endHover();
     });
+    contexts.set(span, { sentence: sentence.text, surface: original });
     ctx.onWord(span, key);
     return span;
 };

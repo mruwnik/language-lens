@@ -90,9 +90,9 @@ const queueShown = (lang, key) => {
     unsavedShown.get(lang).set(key, { key, kanji });
 };
 
-const queueEvent = (lang, key, event) => {
+const queueEvent = (lang, key, event, source) => {
     if (!unsavedEvents.has(lang)) unsavedEvents.set(lang, []);
-    unsavedEvents.get(lang).push({ item: currentWords[key].item, event, ts: isoLocal() });
+    unsavedEvents.get(lang).push({ item: currentWords[key].item, event, ts: isoLocal(), ...(source ? { source } : {}) });
 };
 
 /**
@@ -151,3 +151,14 @@ export function learnReading(lang, key, reading) {
     browser.runtime.sendMessage({ type: 'LEARN_READING', lang, item, reading })
         .catch(err => console.error('Failed to save a reading:', err));
 }
+
+/** An answer on the review card: 'again' or 'good'. */
+export function recordReview(lang, key, grade) {
+    if (lang !== currentLang || !Object.hasOwn(currentWords, key) || !['again', 'good'].includes(grade)) return;
+    queueEvent(lang, key, grade, 'lens-review');
+    flushEvents();
+}
+
+/** Whether this tab may show a review card now (one per half hour across tabs). */
+export const takeReviewSlot = async (now = Date.now()) =>
+    Boolean((await browser.runtime.sendMessage({ type: 'REVIEW_SLOT', now }).catch(() => null))?.ok);

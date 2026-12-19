@@ -192,10 +192,14 @@ export const recordShown = (lang, shown = []) => write(lang, ({ data }) => {
  * Learning events from pages: [{item, event, ts, note?}]. A repeat of an event already queued
  * for the item that day changes nothing (the day has one verdict), so it isn't queued.
  */
-export const recordEvents = (lang, events = [], source = 'lens') => write(lang, ({ data, outbox }) => {
+// Sources pages may set; the server budgets only "lens".
+const PAGE_SOURCES = new Set(['lens', 'lens-review']);
+
+export const recordEvents = (lang, events = []) => write(lang, ({ data, outbox }) => {
     if (!data) return false;
     const touched = new Set();
-    events.forEach(({ item: id, event, ts, note }) => {
+    events.forEach(({ item: id, event, ts, note, source: asked }) => {
+        const source = PAGE_SOURCES.has(asked) ? asked : 'lens';
         const item = Object.hasOwn(data.items, id) && data.items[id];
         if (!item || typeof event !== 'string' || typeof ts !== 'string' || Number.isNaN(Date.parse(ts))) return;
         const day = localDay(ts);
@@ -369,6 +373,16 @@ export const markBadRewrite = (lang, { sentence, item, native, fromLlm }) => ser
     });
 });
 
+export const REVIEW_GAP_MS = 30 * 60000;
+
+/** At most one review card per REVIEW_GAP_MS across tabs; true takes the slot. */
+export const takeReviewSlot = (now = Date.now()) => serially(async () => {
+    const { lastReviewCard = 0 } = await browser.storage.local.get(['lastReviewCard']);
+    if (now - lastReviewCard < REVIEW_GAP_MS) return false;
+    await browser.storage.local.set({ lastReviewCard: now });
+    return true;
+});
+
 /** Returns undefined for messages that are not about vocabulary. */
 export const handleVocabMessage = message => {
     switch (message?.type) {
@@ -381,6 +395,8 @@ export const handleVocabMessage = message => {
             });
         case 'LEARN_READING':
             return learnReading(message.lang, message.item, message.reading).then(() => ({}));
+        case 'REVIEW_SLOT':
+            return takeReviewSlot(message.now).then(ok => ({ ok }));
         case 'MARK_BAD_REWRITE':
             return markBadRewrite(message.lang, message).then(() => ({}));
         case 'UPDATE_VOCAB':

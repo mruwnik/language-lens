@@ -156,6 +156,36 @@ describe('readings learned from rewrites', () => {
     });
 });
 
+describe('review card', () => {
+    test('answers are recorded with source lens-review and sent at once', async () => {
+        await vocab.loadVocab();
+        vocab.recordReview('ja', 'cat', 'good');
+        vocab.recordReview('ja', 'eat', 'again');
+        vocab.recordReview('ja', 'I', 'hover');
+        await tick(); await tick(); await tick(); await tick(); await tick();
+        expect(outbox().map(e => [e.item, e.event, e.source])).toEqual([['猫', 'good', 'lens-review'], ['食べる', 'again', 'lens-review']]);
+        expect(storage.ja.items['猫']).toMatchObject({ confirmed: true });
+    });
+
+    test('the store only takes known sources from pages', async () => {
+        await vocabStore.recordEvents('ja', [{ item: '猫', event: 'good', ts: '2026-12-19T12:00:00+09:00', source: 'chat' }]);
+        expect(outbox()[0].source).toBe('lens');
+    });
+
+    test('one card per half hour across tabs', async () => {
+        const now = Date.now();
+        expect(await vocab.takeReviewSlot(now)).toBe(true);
+        expect(await vocab.takeReviewSlot(now + 29 * 60000)).toBe(false);
+        expect(await vocab.takeReviewSlot(now + 31 * 60000)).toBe(true);
+    });
+
+    test('the view carries what picking words needs', async () => {
+        await vocabStore.updateVocab('ja', {});
+        const { words } = await vocab.loadVocab();
+        expect(words.cat).toMatchObject({ keys: ['cat'], gloss: 'cat', confirmed: false, capped: false, reps: 0 });
+    });
+});
+
 describe('wrong here', () => {
     const sentence = 'It was the last time I ate there.';
 
