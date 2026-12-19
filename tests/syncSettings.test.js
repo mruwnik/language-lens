@@ -53,6 +53,45 @@ test('log in asks for the server\'s origin within the click, then has the backgr
     expect(storage.syncSettings).toMatchObject({ enabled: true, server: 'https://pi.example:8443' });
 });
 
+test('moving away from a server or deck this browser has synced with asks first', async () => {
+    storage = {
+        syncSettings: { enabled: true, server: 'https://a.example', decks: {} },
+        ja: { version: 2, items: {}, sync: { server: 'https://a.example', deck: 'ja' } },
+    };
+    const showDeck = await initSyncSettings();
+    await showDeck('ja');
+    const prompt = () => $('syncSwitch');
+    const change = (id, value) => {
+        $(id).value = value;
+        $(id).dispatchEvent(new Event('change'));
+        return tick();
+    };
+
+    await change('syncServer', 'https://b.example');
+    expect(storage.syncSettings.server).toBe('https://a.example');
+    expect(prompt().hidden).toBe(false);
+    expect(prompt().textContent).toContain('https://a.example');
+    $('syncLogin').click();
+    expect(browser.permissions.request).not.toHaveBeenCalled();
+    prompt().querySelector('.cancel').click();
+    await tick();
+    expect($('syncServer').value).toBe('https://a.example');
+    expect(prompt().hidden).toBe(true);
+
+    await change('syncServer', 'https://b.example');
+    prompt().querySelector('.confirm').click();
+    await tick();
+    expect(storage.syncSettings.server).toBe('https://b.example');
+    expect(prompt().hidden).toBe(true);
+
+    storage.ja.sync.server = 'https://b.example';
+    await change('syncDeck', 'japanese');
+    expect(storage.syncSettings.decks).toEqual({});
+    prompt().querySelector('.confirm').click();
+    await tick();
+    expect(storage.syncSettings.decks).toEqual({ ja: 'japanese' });
+});
+
 test('no login without a valid URL or the permission', async () => {
     await initSyncSettings();
     $('syncServer').value = 'not a url';

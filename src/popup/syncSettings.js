@@ -76,6 +76,47 @@ const showNote = (status) => {
   render();
 };
 
+// Moving to another server or deck starts its words over from what that one has. Nothing is
+// lost (the schedules stay where they were synced, and switching back brings them back), but
+// it should never happen by a stray edit.
+const switchPrompt = () => {
+  const box = document.createElement("div");
+  box.id = "syncSwitch";
+  box.className = "sync-switch";
+  box.hidden = true;
+  const text = document.createElement("p");
+  const confirm = document.createElement("button");
+  confirm.className = "action-btn confirm";
+  confirm.textContent = "Switch";
+  const cancel = document.createElement("button");
+  cancel.className = "action-btn cancel";
+  cancel.textContent = "Cancel";
+  box.append(text, confirm, cancel);
+  let pending = null;
+  const close = () => {
+    pending = null;
+    box.hidden = true;
+  };
+  confirm.addEventListener("click", async () => {
+    const { apply } = pending ?? {};
+    close();
+    await apply?.();
+  });
+  cancel.addEventListener("click", () => {
+    pending?.revert();
+    close();
+  });
+  return {
+    box,
+    get open() { return pending !== null; },
+    ask(message, apply, revert) {
+      pending = { apply, revert };
+      text.textContent = message;
+      box.hidden = false;
+    },
+  };
+};
+
 /** Wires the section; returns `showDeck(lang)` for language switches. */
 export async function initSyncSettings() {
   const byId = (id) => document.getElementById(id);
@@ -88,7 +129,27 @@ export async function initSyncSettings() {
   if (!backend) return () => {};
 
   let lang = "ja";
-  const settings = await loadSettings();
+  let settings = await loadSettings();
+  // Where this language last synced; kept here so a click can check it synchronously.
+  let synced = null;
+  const loadSynced = async () => {
+    synced = (await browser.storage.local.get(lang))[lang]?.sync ?? null;
+  };
+  await loadSynced();
+  const save = async (changes) => {
+    await saveSettings(changes);
+    settings = await loadSettings();
+  };
+  const prompt = switchPrompt();
+  byId("syncStatus").after(prompt.box);
+  const deckName = () => settings.decks[lang] || lang;
+  const leavesServer = (url) => synced?.server === settings.server && url !== settings.server;
+  const askServer = (url) => prompt.ask(
+    `Switch from ${settings.server} to ${url}? Words here start over with what ${url} has. ` +
+      `Their schedules stay on ${settings.server}, and switching back brings them back.`,
+    () => save({ server: url }),
+    () => { server.value = settings.server; },
+  );
   backend.value = settings.enabled ? "sync" : "local";
   server.value = settings.server;
   fields.hidden = !settings.enabled;
@@ -107,22 +168,37 @@ export async function initSyncSettings() {
   backend.addEventListener("change", async () => {
     fields.hidden = backend.value !== "sync";
     render();
-    await saveSettings({ enabled: backend.value === "sync" });
+    await save({ enabled: backend.value === "sync" });
   });
   server.addEventListener("change", async () => {
     const url = serverUrl(server.value);
-    if (url || !server.value.trim()) await saveSettings({ server: url ?? "" });
+    if (!url && server.value.trim()) return;
+    if (url && leavesServer(url)) askServer(url);
+    else await save({ server: url ?? "" });
   });
   deck.addEventListener("change", async () => {
-    const { decks } = await loadSettings();
-    const name = deck.value.trim();
-    await saveSettings({ decks: { ...decks, [lang]: name && name !== lang ? name : undefined } });
+    const name = deck.value.trim() || lang;
+    const apply = () => save({ decks: { ...settings.decks, [lang]: name !== lang ? name : undefined } });
+    if (synced?.deck === deckName() && name !== deckName()) {
+      prompt.ask(
+        `Switch this language from deck ${deckName()} to ${name}? Words here start over with what ${name} has. ` +
+          `Their schedules stay in ${deckName()}, and switching back brings them back.`,
+        apply,
+        () => { deck.value = deckName(); },
+      );
+    } else {
+      await apply();
+    }
   });
 
   login.addEventListener("click", () => {
     const url = serverUrl(server.value);
     if (!url) {
       showNote({ state: "error", message: "Enter the server's URL first" });
+      return;
+    }
+    if (prompt.open || leavesServer(url)) {
+      if (!prompt.open) askServer(url);
       return;
     }
     // Must be asked for synchronously in the click, or the browser refuses.
@@ -137,7 +213,7 @@ export async function initSyncSettings() {
         showNote({ state: "error", message: "Access to the server was not granted" });
         return;
       }
-      await saveSettings({ server: url, enabled: true });
+      await save({ server: url, enabled: true });
       backend.value = "sync";
       fields.hidden = false;
       showNote({ state: "", message: "Logging in…" });
@@ -154,7 +230,8 @@ export async function initSyncSettings() {
 
   return async (newLang) => {
     lang = newLang;
-    const { decks } = await loadSettings();
-    deck.value = decks[lang] || lang;
+    settings = await loadSettings();
+    await loadSynced();
+    deck.value = deckName();
   };
 }

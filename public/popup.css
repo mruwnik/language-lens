@@ -373,6 +373,18 @@ button.primary:hover, .use-suggestion:hover {
 
 .sync-status:empty { display: none; }
 
+.sync-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+}
+
+.sync-switch p { margin: 0; flex-basis: 100%; }
+
 .sync-row {
   display: grid;
   grid-template-columns: 80px 1fr;
