@@ -18,7 +18,8 @@ global.browser = {
 const mockWordDisplay = {
     getDisplayParts: jest.fn(data => ({ text: data.native })),
     formatTooltip: jest.fn(data => data.native),
-    speakWord: jest.fn()
+    speakWord: jest.fn(),
+    rubySegments: (...args) => jest.requireActual('../src/lib/wordDisplay.js').rubySegments(...args),
 };
 
 jest.mock('../lib/wordDisplay.js', () => mockWordDisplay);
@@ -416,12 +417,13 @@ describe('DOM Functions', () => {
             expect(store['outbox:ja'].map(e => [e.event, e.source])).toEqual([['retire', 'lens-edit'], ['restore', 'lens-edit']]);
         });
 
-        test('renders furigana as ruby elements', () => {
+        test('renders furigana as ruby over the kanji only', () => {
             mockWordDisplay.getDisplayParts.mockImplementation(d => ({ base: d.native, reading: d.ruby }));
-            renderWords('ja', kanjiData);
-            const ruby = wordList.querySelector('ruby');
-            expect(ruby.firstChild.textContent).toBe('漢字');
-            expect(ruby.querySelector('rt').textContent).toBe('かんじ');
+            renderWords('ja', { words: { good: { native: '良い', ruby: 'よい' } }, settings: {} });
+            const cell = wordList.querySelector('.word-native');
+            expect([...cell.querySelectorAll('ruby')].map(r => [r.firstChild.textContent, r.querySelector('rt').textContent]))
+                .toEqual([['良', 'よ']]);
+            expect(cell.textContent).toBe('良よい');
         });
 
         test('treats word data as text, not HTML', () => {

@@ -12,7 +12,7 @@ import {
 } from "../lib/settings.js";
 import { LLM_PROVIDERS } from "../lib/constants.js";
 import { loadTokenCounts, getDateKey, getMonthStartKey } from "../lib/tokenCounter.js";
-import { formatTooltip, getDisplayParts, speakWord } from "../lib/wordDisplay.js";
+import { formatTooltip, getDisplayParts, rubySegments, speakWord } from "../lib/wordDisplay.js";
 import { debounce } from "../lib/utils.js";
 import { dailyUsage, formatCost, formatTokens } from "../lib/usage.js";
 
@@ -127,9 +127,11 @@ const updateHeader = (lang, data) => {
   reading.append(" ", toggle);
 };
 
-const displayNode = (data, settings) => {
+const displayNodes = (data, settings) => {
   const parts = getDisplayParts(data, settings);
-  return parts.reading ? el("ruby", {}, parts.base, el("rt", { textContent: parts.reading })) : parts.text;
+  if (!parts.reading) return [parts.text];
+  return rubySegments(parts.base, parts.reading).map(({ text, reading }) =>
+    reading ? el("ruby", {}, text, el("rt", { textContent: reading })) : text);
 };
 
 const showUndoMessage = (lang, key, wordData) => {
@@ -195,7 +197,7 @@ const wordRow = (lang, key, data, settings) => {
 
   return el("div", { className: `word-item${data.retired ? " retired" : ""}` },
     el("div", { className: "word-key", title: key, textContent: key }),
-    el("div", { className: "word-native", title: formatTooltip(data, lang) }, displayNode(data, settings)),
+    el("div", { className: "word-native", title: formatTooltip(data, lang) }, ...displayNodes(data, settings)),
     speakBtn,
     kanjiToggle,
     retireBtn,
