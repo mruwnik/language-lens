@@ -294,3 +294,12 @@ describe('auth', () => {
         expect(server.bodies.at(-2)).toMatchObject({ deck: 'japanese-2', cursor: 0, events: [] });
     });
 });
+
+test('on Firefox, nothing syncs until sharing learning activity is granted', async () => {
+    browser.runtime = { getBrowserInfo: jest.fn() };
+    browser.permissions = { getAll: jest.fn(async () => ({ origins: [], permissions: [], data_collection: [] })) };
+    expect(await sync.syncAll()).toMatchObject({ state: 'login', message: expect.stringMatching(/learning activity/) });
+    expect(server.bodies).toHaveLength(0);
+    browser.permissions.getAll.mockResolvedValue({ origins: [], permissions: [], data_collection: ['websiteActivity'] });
+    expect(await sync.syncAll()).toMatchObject({ state: 'ok' });
+});

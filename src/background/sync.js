@@ -2,6 +2,7 @@
 // server is authoritative: the extension sends its queued events and adopts the states it
 // gets back, refolding events not yet sent on top. Standalone it schedules on its own.
 import { connect, refresh, needsLogin } from '../lib/oauth.js';
+import { hasSyncDataConsent } from '../lib/dataConsent.js';
 import { isoLocal } from '../lib/fsrs.js';
 import { readLang, applySync, uuid, isRefused } from './vocabStore.js';
 import { defaultDictionaries } from '../lib/defaultDictionaries.js';
@@ -184,6 +185,11 @@ const knownLangs = async settings => {
 export const syncAll = async () => {
     const settings = await loadSettings();
     if (!settings.enabled || !settings.server) return { state: 'off' };
+    if (!(await hasSyncDataConsent())) {
+        const status = { state: 'login', message: 'Log in again to allow sharing your learning activity' };
+        await setStatus(status);
+        return status;
+    }
     const { lastLanguage } = await browser.storage.local.get(['lastLanguage']);
     const langs = [];
     for (const lang of await knownLangs(settings)) {

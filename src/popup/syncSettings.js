@@ -1,5 +1,7 @@
 // The popup's sync section. Login runs in the background: the popup closes when the login
 // window takes focus, which would end a flow run from here.
+import { syncDataRequest } from "../lib/dataConsent.js";
+
 const SETTINGS_KEY = "syncSettings";
 const STATUS_KEY = "syncStatus";
 const AUTH_KEY = "syncAuth";
@@ -204,13 +206,19 @@ export async function initSyncSettings() {
     // Must be asked for synchronously in the click, or the browser refuses.
     let granted;
     try {
-      granted = browser.permissions.request({ origins: [`${new URL(url).protocol}//${new URL(url).hostname}/*`] });
+      granted = browser.permissions.request({
+        origins: [`${new URL(url).protocol}//${new URL(url).hostname}/*`],
+        ...syncDataRequest(),
+      });
     } catch {
       granted = Promise.resolve(false);
     }
     granted.then(async (ok) => {
       if (!ok) {
-        showNote({ state: "error", message: "Access to the server was not granted" });
+        const message = syncDataRequest().data_collection
+          ? "Sync needs access to the server and permission to share your learning activity"
+          : "Access to the server was not granted";
+        showNote({ state: "error", message });
         return;
       }
       await save({ server: url, enabled: true });

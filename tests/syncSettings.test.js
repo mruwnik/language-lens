@@ -53,6 +53,19 @@ test('log in asks for the server\'s origin within the click, then has the backgr
     expect(storage.syncSettings).toMatchObject({ enabled: true, server: 'https://pi.example:8443' });
 });
 
+test('on Firefox, log in also asks to share learning activity; declining keeps sync off', async () => {
+    browser.runtime.getBrowserInfo = jest.fn();
+    browser.permissions.request.mockResolvedValue(false);
+    await initSyncSettings();
+    $('syncServer').value = 'https://pi.example';
+    $('syncLogin').click();
+    expect(browser.permissions.request).toHaveBeenCalledWith({ origins: ['https://pi.example/*'], data_collection: ['websiteActivity'] });
+    await tick(); await tick();
+    expect(browser.runtime.sendMessage).not.toHaveBeenCalled();
+    expect(storage.syncSettings?.enabled).toBeFalsy();
+    expect($('syncStatus').textContent).toMatch(/learning activity/);
+});
+
 test('moving away from a server or deck this browser has synced with asks first', async () => {
     storage = {
         syncSettings: { enabled: true, server: 'https://a.example', decks: {} },
