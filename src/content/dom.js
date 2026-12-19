@@ -1,7 +1,7 @@
 // Everything inserted into pages is built with DOM APIs and textContent: page text and LLM
 // output are untrusted.
 import { SPEAKER_ICON_PATH } from './styles.js';
-import { getDisplayParts } from '../lib/wordDisplay.js';
+import { getDisplayParts, rubySegments } from '../lib/wordDisplay.js';
 import { splitSentences, isKanji } from '../lib/textProcessing.js';
 
 const CONTAINER = 'language-lens-container';
@@ -76,9 +76,17 @@ const el = (tag, className, text) => {
 
 const displayElement = parts => {
     if (!parts.reading) return document.createTextNode(parts.text ?? '');
-    const ruby = el('ruby', null, parts.base);
-    ruby.appendChild(el('rt', null, parts.reading));
-    return ruby;
+    const frag = document.createDocumentFragment();
+    rubySegments(parts.base, parts.reading).forEach(({ text, reading }) => {
+        if (!reading) {
+            frag.appendChild(document.createTextNode(text));
+            return;
+        }
+        const ruby = el('ruby', null, text);
+        ruby.appendChild(el('rt', null, reading));
+        frag.appendChild(ruby);
+    });
+    return frag;
 };
 
 const speakerIcon = () => {

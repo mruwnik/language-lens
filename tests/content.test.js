@@ -108,8 +108,8 @@ describe('local fallback', () => {
         const node = document.querySelector('p').firstChild;
         renderNode(node, [{ start: 3, end: 6, word: { key: 'eat', surface: 'eat' } }], ctx());
         const word = document.querySelector('.language-lens-word');
-        expect(word.querySelector(':scope > ruby').textContent).toBe('食べるたべる');
-        expect(word.querySelector(':scope > ruby > rt').textContent).toBe('たべる');
+        expect(word.querySelector(':scope > ruby').textContent).toBe('食た');
+        expect(visibleText(word)).toBe('食べる');
         expect(word.querySelector('.language-lens-tooltip-original').textContent).toBe('eat');
     });
 });
@@ -259,8 +259,9 @@ describe('DOM bookkeeping', () => {
                 piece(8, 14, { native: '選んだ', reading: 'えらんだ' }, '.'),
             ], c);
             const [first, second] = document.querySelectorAll('.language-lens-word');
-            expect(rubyText(first)).toEqual(['選ぶ/えらぶ', '選ぶ/えらぶ']);
-            expect(rubyText(second)[0]).toBe('選んだ/えらんだ');
+            expect(rubyText(first)).toEqual(['選/えら', '選/えら']);
+            expect(rubyText(second)[0]).toBe('選/えら');
+            expect(visibleText(second)).toBe('選んだ');
             expect(c.onReading).toHaveBeenCalledTimes(1);
             expect(c.onReading).toHaveBeenCalledWith('choose', 'えらぶ');
         });
@@ -272,6 +273,17 @@ describe('DOM bookkeeping', () => {
                 { start: 0, end: 7, segments: [{ w: 'choose', native: '選ぶ', reading: '選ぶ' }], candidates: [] },
             ], c);
             expect(c.onReading).not.toHaveBeenCalled();
+        });
+
+        test('furigana sit over the kanji only, on the page and in the tooltip', () => {
+            document.body.innerHTML = '<p>Good.</p>';
+            const c = ctx({ words: { ...words, good: { native: '良い', ruby: 'よい' } } });
+            renderNode(document.querySelector('p').firstChild, [
+                { start: 0, end: 5, segments: [{ w: 'good', native: '良い', reading: 'よい' }, { t: '.' }], candidates: [] },
+            ], c);
+            const word = document.querySelector('.language-lens-word');
+            expect(rubyText(word)).toEqual(['良/よ', '良/よ']);
+            expect(visibleText(document.querySelector('p'))).toBe('良い.');
         });
 
         test('the dictionary form itself has no entry line', () => {

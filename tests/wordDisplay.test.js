@@ -1,4 +1,4 @@
-import { getDisplayParts, formatTooltip } from '../src/lib/wordDisplay.js';
+import { getDisplayParts, formatTooltip, rubySegments } from '../src/lib/wordDisplay.js';
 
 describe('formatTooltip', () => {
     test.each([
@@ -38,4 +38,25 @@ describe('getDisplayParts', () => {
         [{ native: 'gato' }, {}, { text: 'gato' }],
     ])('getDisplayParts(%p, %p) => %p', (word, settings, expected) =>
         expect(getDisplayParts(word, settings)).toEqual(expected));
+});
+
+describe('rubySegments puts readings over the kanji only', () => {
+    test.each([
+        ['良い', 'よい', [['良', 'よ'], ['い']]],
+        ['食べなかった', 'たべなかった', [['食', 'た'], ['べなかった']]],
+        ['人々', 'ひとびと', [['人々', 'ひとびと']]],
+        ['引き出し', 'ひきだし', [['引', 'ひ'], ['き'], ['出', 'だ'], ['し']]],
+        ['お茶', 'おちゃ', [['お'], ['茶', 'ちゃ']]],
+        ['取り消す', 'トリケス', [['取', 'ト'], ['り'], ['消', 'ケ'], ['す']]],
+        ['ケーキ屋', 'けーきや', [['ケーキ'], ['屋', 'や']]],
+    ])('%s / %s', (base, reading, expected) => {
+        expect(rubySegments(base, reading).map(s => (s.reading ? [s.text, s.reading] : [s.text]))).toEqual(expected);
+    });
+
+    test.each([
+        ['良い', 'よし'],
+        ['食べる', 'たべた'],
+    ])('a reading that does not align covers the whole word: %s / %s', (base, reading) => {
+        expect(rubySegments(base, reading)).toEqual([{ text: base, reading }]);
+    });
 });

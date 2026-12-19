@@ -20,6 +20,29 @@ export function getDisplayParts(wordData, settings = {}) {
         : { base: wordData.native, reading: wordData.ruby };
 }
 
+const KANA_RUN = /[\u3040-\u30ff]+|[^\u3040-\u30ff]+/g;
+const isKana = run => /^[\u3040-\u30ff]/.test(run);
+const toHiragana = text => text.replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+
+/**
+ * Splits a word into runs so furigana sit over its kanji only: 良い/よい → 良(よ)い. Kana runs
+ * must appear in the reading as they are (hiragana and katakana alike); each other run takes
+ * what lies between. Without such an alignment the reading covers the whole word.
+ * @returns {{text: string, reading?: string}[]}
+ */
+export function rubySegments(base, reading) {
+    const runs = base.match(KANA_RUN) ?? [];
+    const pattern = runs.map(run => (isKana(run) ? toHiragana(run) : '(.+?)')).join('');
+    const match = new RegExp(`^${pattern}$`, 'd').exec(toHiragana(reading));
+    if (!match) return [{ text: base, reading }];
+    let group = 1;
+    return runs.map(run => {
+        if (isKana(run)) return { text: run };
+        const [start, end] = match.indices[group++];
+        return { text: run, reading: reading.slice(start, end) };
+    });
+}
+
 /**
  * Format tooltip text for a word
  * @param {Object} wordData - The word data object
