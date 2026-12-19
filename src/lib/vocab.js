@@ -3,7 +3,7 @@
 // items. Items and their schedules live in the background's store, which also syncs them.
 import { debounce } from './utils.js';
 import { isKanji } from './textProcessing.js';
-import { isoLocal } from './fsrs.js';
+import { isoLocal, localDay } from './fsrs.js';
 import { blockKey, migrate, itemsView, keyItems, rewriteOption, displaySignature } from './items.js';
 
 export { eligibleKeys } from './items.js';
@@ -14,8 +14,17 @@ let currentLang = 'ja';
 let currentItems = {};
 let blocked = new Set();
 const blocksKey = lang => `rewriteBlocks:${lang}`;
+// Per page and per local day: a tab can stay open across the 4am rollover.
 const shownThisPage = new Set();
 const askedThisPage = new Set();
+let pageDay = null;
+const startDay = () => {
+    const today = localDay(isoLocal());
+    if (today === pageDay) return;
+    pageDay = today;
+    shownThisPage.clear();
+    askedThisPage.clear();
+};
 const readingsLearned = new Set();
 const kanjiSeenThisPage = new Set();
 const unsavedShown = new Map(); // lang -> Map(item -> {item, kanji})
@@ -108,6 +117,7 @@ const queueEvent = (lang, item, event, source) => {
 export function recordEvents(lang, events) {
     let queued = false;
     let urgent = false;
+    startDay();
     events.forEach(({ item, event }) => {
         if (lang !== currentLang || !Object.hasOwn(currentItems, item)) return;
         const id = `${lang}:${item}`;

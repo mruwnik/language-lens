@@ -96,6 +96,25 @@ test('a word seen is counted and recognized once per page; the first write migra
     expect(storage.ja.settings).toEqual({ showKanji: true });
 });
 
+test('a tab left open past the 4am rollover records the next day too', async () => {
+    jest.useFakeTimers({ doNotFake: ['setTimeout', 'setImmediate', 'nextTick', 'queueMicrotask'] });
+    try {
+        jest.setSystemTime(new Date(2026, 11, 19, 23));
+        await vocab.loadVocab();
+        vocab.recordEvents('ja', [{ item: '猫', event: 'asked' }, { item: '猫', event: 'shown' }]);
+        await vocab.flushEvents();
+        jest.setSystemTime(new Date(2026, 11, 20, 3, 59)); // still the 19th
+        vocab.recordEvents('ja', [{ item: '猫', event: 'asked' }, { item: '私', event: 'shown' }]);
+        await vocab.flushEvents();
+        jest.setSystemTime(new Date(2026, 11, 20, 9));
+        vocab.recordEvents('ja', [{ item: '猫', event: 'shown' }, { item: '猫', event: 'asked' }]);
+        await vocab.flushEvents();
+        expect(outbox().map(e => [e.item, e.event])).toEqual([['猫', 'asked'], ['私', 'recognized'], ['猫', 'recognized'], ['猫', 'asked']]);
+    } finally {
+        jest.useRealTimers();
+    }
+});
+
 test('asking first means no weak pass; asking after one makes the day a lookup', async () => {
     await vocab.loadVocab();
     vocab.recordEvents('ja', [{ item: '猫', event: 'asked' }, { item: '猫', event: 'shown' }]);
