@@ -57,6 +57,8 @@ const render = () => {
     rows.push(noteRow);
   }
   box.replaceChildren(...rows);
+  document.getElementById("syncLogin")?.classList.toggle("primary", !loggedIn);
+  document.getElementById("syncNow")?.classList.toggle("primary", loggedIn);
 
   const badge = document.getElementById("syncBadge");
   if (!badge) return;

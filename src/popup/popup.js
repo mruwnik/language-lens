@@ -25,7 +25,7 @@ export const MESSAGES = {
   EXPORT_ERROR: "Error exporting words.",
   INVALID_URL: "Base URL must be a full http(s) URL.",
   PERMISSION_NEEDED: "Click Refresh to allow access to this server.",
-  PERMISSION_DENIED: "Access to that server wasn't granted. If this popup closed, use the settings page (Import Words opens it).",
+  PERMISSION_DENIED: "Access to that server wasn't granted. If this popup closed, use the settings page (Import opens it).",
 };
 
 const UNDO_TIMEOUT_MS = 5000;
