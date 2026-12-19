@@ -128,6 +128,10 @@ const similarity = (a, b) => {
 
 const isText = v => typeof v === 'string' && v.length <= MAX_FIELD_LENGTH;
 
+// "t" is page English; non-ASCII letters it adds would be untracked target-language text.
+const introducesForeignLetters = (t, original) =>
+    [...t].some(ch => ch > '\x7f' && /\p{L}/u.test(ch) && !original.includes(ch));
+
 /** Returns normalized segments, or null if the rewrite can't be trusted. */
 const validateSegments = (segments, sentence, level) => {
     if (!Array.isArray(segments)) return null;
@@ -139,6 +143,7 @@ const validateSegments = (segments, sentence, level) => {
     for (const seg of segments) {
         const fields = seg && typeof seg === 'object' ? Object.keys(seg) : [];
         if (fields.length === 1 && typeof seg.t === 'string') {
+            if (introducesForeignLetters(seg.t, sentence.text)) return null;
             out.push({ t: seg.t });
             reconstructed += seg.t;
         } else if (fields.length === 1 && isText(seg.g) && seg.g && allowsGrammar(level)) {

@@ -85,6 +85,9 @@ describe('OpenAI-compatible', () => {
         await callLlm({ llmProvider: 'openwebui', llmModel: 'llama', apiKey: 'k', baseUrl: 'http://box:8080/' }, request);
         expect(lastUrl()).toBe('http://box:8080/v1/chat/completions');
         expect(lastBody()).not.toHaveProperty('response_format');
+        await callLlm({ llmProvider: 'openwebui', llmModel: 'llama' }, request);
+        expect(lastUrl()).toBe('http://localhost:5000/v1/chat/completions');
+        expect(global.fetch.mock.calls.at(-1)[1].headers).not.toHaveProperty('Authorization');
     });
 
     test('error objects are not printed as [object Object]', async () => {

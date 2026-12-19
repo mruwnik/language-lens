@@ -43,6 +43,8 @@ describe('buildMatcher', () => {
     test('respects word boundaries', () => {
         expect(buildMatcher(['cat'])('category concatenate scat')).toEqual([]);
         expect(keysIn(buildMatcher(['cat']), "the cat's toy")).toEqual([['cat', 'cat']]);
+        expect(keysIn(buildMatcher(['I', 'you', 'cat']), "I'm sure you’re right about the cat's toy"))
+            .toEqual([['cat', 'cat']]);
     });
 
     test('closed-class and short words are not inflected', () => {

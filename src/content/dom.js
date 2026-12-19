@@ -18,22 +18,29 @@ export const resetProcessed = () => {
 const skipElement = el =>
     SKIP_TAGS.has(el.tagName)
     || el.classList.contains(CONTAINER)
-    || el.isContentEditable
-    || el.getAttribute('contenteditable') === 'true';
+    || (el.hasAttribute('contenteditable') && el.getAttribute('contenteditable') !== 'false');
 
 /** Unprocessed, visible text nodes under root; returned nodes are marked processed. */
-export const collectTextNodes = (root, nodes = []) => {
-    if (!root || processed.has(root)) return nodes;
+export const collectTextNodes = root => {
+    // Roots can be nodes added later deep inside editors or code blocks.
+    for (let el = root?.nodeType === Node.TEXT_NODE ? root.parentElement : root; el; el = el.parentElement) {
+        if (skipElement(el)) return [];
+    }
+    return root ? collect(root, []) : [];
+};
+
+const collect = (root, nodes) => {
+    if (processed.has(root)) return nodes;
     if (root.nodeType === Node.TEXT_NODE) {
         if (root.nodeValue.trim() && isVisible(root)) {
             nodes.push(root);
             processed.add(root);
         }
     } else if (root.nodeType === Node.ELEMENT_NODE) {
-        if (skipElement(root) || root.closest(`.${CONTAINER}`)) return nodes;
+        if (skipElement(root)) return nodes;
         const style = getComputedStyle(root);
         if (style.display === 'none' || style.visibility === 'hidden') return nodes;
-        root.childNodes.forEach(child => collectTextNodes(child, nodes));
+        root.childNodes.forEach(child => collect(child, nodes));
     }
     return nodes;
 };

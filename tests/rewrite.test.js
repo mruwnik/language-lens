@@ -82,6 +82,7 @@ describe('parseRewrites', () => {
         ['HTML-ish or unknown fields', [{ html: '<b>x</b>' }]],
         ['a word without native text', [{ t: 'I ' }, { w: 'eat', native: '', reading: '' }, { t: ' lunch at school.' }]],
         ['a non-array', 'I ate lunch'],
+        ['target-language text smuggled into t', [{ t: 'I ' }, { w: 'eat', native: '食べた', reading: 'たべた' }, { t: ' lunch at school で.' }]],
     ])('rejects a sentence with %s', (_, segments) => {
         expect(parseRewrites(reply([{ id: 's1', segments }]), [s1], 0)).toEqual({});
     });

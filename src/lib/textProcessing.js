@@ -98,7 +98,9 @@ export const buildMatcher = keys => {
         .sort((a, b) => b.length - a.length)
         .map(f => escapeRegex(f).replace(/ /g, '\\s+'))
         .join('|');
-    const pattern = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${alternation})(?![\\p{L}\\p{N}_])`, 'giu');
+    // A following apostrophe+letter is a contraction ("I'm"), except possessive 's.
+    const after = `(?![\\p{L}\\p{N}_]|['’](?!s(?![\\p{L}\\p{N}_]))\\p{L})`;
+    const pattern = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${alternation})${after}`, 'giu');
 
     return text => [...(text ?? '').matchAll(pattern)].map(m => ({
         key: formToKey.get(normalizeSurface(m[0])),

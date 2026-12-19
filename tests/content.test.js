@@ -99,6 +99,17 @@ describe('DOM bookkeeping', () => {
         expect(collectTextNodes(document.body)).toEqual([]);
     });
 
+    test('text added later under editable or code elements is skipped', () => {
+        document.body.innerHTML = '<div contenteditable="true"><b>x</b></div><pre><span>x</span></pre>';
+        resetProcessed();
+        const typed = document.createTextNode('I eat');
+        document.querySelector('b').appendChild(typed);
+        const code = document.createTextNode('eat()');
+        document.querySelector('pre span').appendChild(code);
+        expect(collectTextNodes(typed)).toEqual([]);
+        expect(collectTextNodes(document.querySelector('pre span'))).toEqual([]);
+    });
+
     test('restoreOriginals puts the page text back', () => {
         const { jobs } = setup('<p>I eat fish.</p>');
         renderNode(jobs[0].node, piecesFor(jobs[0], {}), ctx());

@@ -22,7 +22,7 @@ const postJson = async (provider, url, headers, body) => {
 };
 
 async function callOpenAI({ apiKey, llmModel }, { system, prompt, schema }, url, jsonMode) {
-    const data = await postJson('openai', url, { Authorization: `Bearer ${apiKey}` }, {
+    const data = await postJson('openai', url, apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, {
         model: llmModel,
         messages: [
             { role: 'system', content: system },
