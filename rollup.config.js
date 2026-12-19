@@ -2,9 +2,12 @@ const { babel } = require('@rollup/plugin-babel');
 const { nodeResolve } = require('@rollup/plugin-node-resolve');
 const commonjs = require('@rollup/plugin-commonjs');
 const copy = require('rollup-plugin-copy');
+const fs = require('fs');
 const path = require('path');
 
 const BUILD_DIR = 'dist/build';
+// Packaging zips the whole directory, so leftovers from older layouts would ship.
+fs.rmSync(BUILD_DIR, { recursive: true, force: true });
 
 const createConfig = (input, output) => ({
   input,
