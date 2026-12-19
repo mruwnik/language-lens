@@ -13,6 +13,7 @@ import {
     loadSiteSettings,
     migrateSiteSettings,
 } from '../src/lib/settings.js';
+import { getSecret } from '../src/lib/secrets.js';
 
 let store;
 
@@ -28,6 +29,8 @@ beforeEach(() => {
     store = {};
     browser.storage.local.get.mockImplementation(async keys => pick(keys));
     browser.storage.local.set.mockImplementation(async updates => { Object.assign(store, updates); });
+    browser.storage.local.remove.mockImplementation(async keys => { [keys].flat().forEach(k => delete store[k]); });
+    browser.permissions = { contains: jest.fn(async () => true) };
     global.fetch = jest.fn();
 });
 
@@ -82,11 +85,16 @@ describe('loadLlmSettings', () => {
             baseUrl: 'http://localhost:5000',
             dailyCostLimit: 1,
             monthlyCostLimit: 10,
-            dailyUnpricedTokenLimit: 0,
-            monthlyUnpricedTokenLimit: 0,
+            dailyUnpricedTokenLimit: 2_000_000,
+            monthlyUnpricedTokenLimit: 20_000_000,
         });
         // Site settings live apart (loadSiteSettings), so pages never load the keys.
         expect(settings).not.toHaveProperty('domainMode');
+    });
+
+    test('a model without a known price is capped unless the cap was turned off', async () => {
+        store = { dailyUnpricedTokenLimit: 0, monthlyUnpricedTokenLimit: 5e6 };
+        expect(await loadLlmSettings()).toMatchObject({ dailyUnpricedTokenLimit: 0, monthlyUnpricedTokenLimit: 5e6 });
     });
 
     test('anthropic defaults to claude-haiku-5-5 and suggestion model falls back to it', async () => {
@@ -124,13 +132,16 @@ describe('saveLlmSettings', () => {
 
     test('stores the API key under the provider and the base URL under openwebui', async () => {
         await saveLlmSettings({ llmProvider: 'anthropic', apiKey: 'sk', baseUrl: 'http://h:1' });
-        expect(store).toEqual({ llmProvider: 'anthropic', anthropicApiKey: 'sk', openwebuiBaseUrl: 'http://h:1' });
+        // Keys go where content scripts can't read them.
+        expect(store).toEqual({ llmProvider: 'anthropic', openwebuiBaseUrl: 'http://h:1' });
+        expect(await getSecret('anthropicApiKey')).toBe('sk');
     });
 
     test('an empty API key clears it', async () => {
         store = { openaiApiKey: 'old' };
         await saveLlmSettings({ llmProvider: 'openai', apiKey: '' });
-        expect(store.openaiApiKey).toBe('');
+        expect(await getSecret('openaiApiKey')).toBe('');
+        expect(store).not.toHaveProperty('openaiApiKey');
     });
 });
 
@@ -217,16 +228,25 @@ describe('getAvailableModels', () => {
         expect(fetch.mock.calls[0][0].toString()).toBe('https://llm.example.com/v1/models');
     });
 
+    test('openwebui is asked nothing over plain http off this machine or before access is granted', async () => {
+        const plain = await getAvailableModels('openwebui', { baseUrl: 'http://llm.example.com', apiKey: 'k' });
+        expect(plain.error).toMatch(/https/);
+        browser.permissions.contains.mockResolvedValue(false);
+        const ungranted = await getAvailableModels('openwebui', { baseUrl: 'https://llm.example.com', apiKey: 'k' });
+        expect(ungranted.error).toMatch(/access/);
+        expect(fetch).not.toHaveBeenCalled();
+    });
+
     test('uses a fresh cache, refetches when forced or the base URL changes', async () => {
         fetch.mockResolvedValue(jsonResponse({ data: [{ id: 'llama' }] }));
-        await getAvailableModels('openwebui', { baseUrl: 'http://a' });
-        await getAvailableModels('openwebui', { baseUrl: 'http://a' });
+        await getAvailableModels('openwebui', { baseUrl: 'http://localhost:1' });
+        await getAvailableModels('openwebui', { baseUrl: 'http://localhost:1' });
         expect(fetch).toHaveBeenCalledTimes(1);
-        await getAvailableModels('openwebui', { baseUrl: 'http://a', force: true });
+        await getAvailableModels('openwebui', { baseUrl: 'http://localhost:1', force: true });
         expect(fetch).toHaveBeenCalledTimes(2);
-        await getAvailableModels('openwebui', { baseUrl: 'http://b' });
+        await getAvailableModels('openwebui', { baseUrl: 'http://localhost:2' });
         expect(fetch).toHaveBeenCalledTimes(3);
-        expect(store.modelCache.openwebui).toMatchObject({ models: ['llama'], endpoint: 'http://b' });
+        expect(store.modelCache.openwebui).toMatchObject({ models: ['llama'], endpoint: 'http://localhost:2' });
     });
 
     test('a failed fetch falls back to the stale cache, then the static list, with an error', async () => {

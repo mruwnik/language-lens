@@ -353,7 +353,12 @@ async function initializeLlmSettings(elements, onModelChange) {
 
   elements.apiKey.addEventListener("input", debounce(async () => {
     const provider = currentProvider();
-    await saveLlmSettings({ llmProvider: provider, apiKey: elements.apiKey.value.trim() });
+    try {
+      await saveLlmSettings({ llmProvider: provider, apiKey: elements.apiKey.value.trim() });
+    } catch (error) {
+      showStatus(`The API key was not saved: ${error.message}`);
+      return;
+    }
     notifySettingsChanged();
     onModelChange(await populateModels(provider, { force: true }));
   }, 500));

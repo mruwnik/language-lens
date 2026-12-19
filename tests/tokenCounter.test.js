@@ -51,7 +51,15 @@ test('models without a price are bounded by the token limit, which counts only u
     };
     expect((await reserveTokens(gpt, 50, 50)).allowed).toBe(true);
     expect((await reserveTokens(gpt, 50, 50)).allowed).toBe(false);
-    expect((await spendingLimits(gpt)).map(l => [l.name, l.unit, l.used, l.limit])).toEqual([['Daily', 'tokens', 900, 1000]]);
+    expect((await spendingLimits(gpt)).map(l => [l.name, l.unit, l.used, l.limit])).toEqual([['Daily', 'tokens', 900, 1000], ['Monthly', 'tokens', 900, 20e6]]);
+});
+
+test('models without a price are capped by default; 0 turns a cap off', async () => {
+    const gpt = { llmProvider: 'openai', llmModel: 'gpt-x' };
+    store = { tokenCounts: { 'gpt-x': { provider: 'openai', input: { [today]: 2e6 }, output: {} } } };
+    expect((await reserveTokens(gpt, 50, 50)).allowed).toBe(false);
+    store.dailyUnpricedTokenLimit = 0;
+    expect((await reserveTokens(gpt, 50, 50)).allowed).toBe(true);
 });
 
 test('OpenWebUI is free, so nothing limits it', async () => {

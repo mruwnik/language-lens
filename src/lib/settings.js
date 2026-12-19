@@ -5,27 +5,22 @@ import {
   DEFAULT_OPENWEBUI_URL,
   FALLBACK_MODELS,
   DEFAULT_COST_LIMITS,
+  DEFAULT_UNPRICED_TOKEN_LIMITS,
   SENSITIVE_DOMAINS
 } from './constants.js';
+import { getSecret, setSecret } from './secrets.js';
+import { checkServerAccess } from './urls.js';
 
 const MODEL_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 10_000;
 
-export async function loadKey(provider) {
-  const key = `${provider}ApiKey`;
-  const data = await browser.storage.local.get([key]);
-  return data[key];
-}
+export const loadKey = provider => getSecret(`${provider}ApiKey`);
 
 export async function loadLlmSettings() {
   const data = await browser.storage.local.get([
     'llmProvider',
     'llmModel',
     'suggestionModel',
-    'openaiApiKey',
-    'anthropicApiKey',
-    'googleApiKey',
-    'openwebuiApiKey',
     'openwebuiBaseUrl',
     'dailyCostLimit',
     'monthlyCostLimit',
@@ -38,14 +33,14 @@ export async function loadLlmSettings() {
     llmProvider,
     llmModel,
     suggestionModel: data.suggestionModel || llmModel,
-    apiKey: data[`${llmProvider}ApiKey`],
+    apiKey: await loadKey(llmProvider),
     baseUrl: data.openwebuiBaseUrl || DEFAULT_OPENWEBUI_URL,
     // USD; 0 is no limit, unset is the default.
     dailyCostLimit: data.dailyCostLimit ?? DEFAULT_COST_LIMITS.daily,
     monthlyCostLimit: data.monthlyCostLimit ?? DEFAULT_COST_LIMITS.monthly,
-    // Tokens, for models with no known price.
-    dailyUnpricedTokenLimit: data.dailyUnpricedTokenLimit || 0,
-    monthlyUnpricedTokenLimit: data.monthlyUnpricedTokenLimit || 0,
+    // Tokens, for models with no known price; 0 is no limit here too.
+    dailyUnpricedTokenLimit: data.dailyUnpricedTokenLimit ?? DEFAULT_UNPRICED_TOKEN_LIMITS.daily,
+    monthlyUnpricedTokenLimit: data.monthlyUnpricedTokenLimit ?? DEFAULT_UNPRICED_TOKEN_LIMITS.monthly,
   };
 }
 
@@ -101,7 +96,7 @@ export async function migrateSiteSettings() {
  */
 export async function saveLlmSettings({ apiKey, baseUrl, ...updates }) {
   if (apiKey !== undefined) {
-    updates[`${updates.llmProvider}ApiKey`] = apiKey;
+    await setSecret(`${updates.llmProvider}ApiKey`, apiKey);
   }
   if (baseUrl !== undefined) {
     updates.openwebuiBaseUrl = baseUrl;
@@ -165,6 +160,7 @@ const fetchModels = {
   },
 
   async [LLM_PROVIDERS.OPENWEBUI]({ apiKey, baseUrl }) {
+    await checkServerAccess(baseUrl);
     const { data } = await getJson(`${baseUrl}/v1/models`, apiKey ? { Authorization: `Bearer ${apiKey}` } : {});
     return data.map(m => m.id);
   }

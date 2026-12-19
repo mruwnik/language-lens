@@ -7,7 +7,8 @@ global.browser = {
     storage: {
         local: {
             get: jest.fn(),
-            set: jest.fn().mockResolvedValue()
+            set: jest.fn().mockResolvedValue(),
+            remove: jest.fn()
         }
     },
     runtime: {
@@ -71,6 +72,7 @@ const useStore = (initial) => {
     browser.storage.local.get.mockImplementation(async keys => Object.fromEntries(
         [keys].flat().filter(key => key in store).map(key => [key, store[key]])));
     browser.storage.local.set.mockImplementation(async updates => { Object.assign(store, updates); });
+    browser.storage.local.remove.mockImplementation(async keys => { [keys].flat().forEach(key => delete store[key]); });
     browser.runtime.sendMessage.mockImplementation(async message => handleVocabMessage(message));
 };
 

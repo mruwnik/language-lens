@@ -21,6 +21,8 @@ export const FALLBACK_MODELS = {
 };
 
 export const DEFAULT_COST_LIMITS = { daily: 1, monthly: 10 };
+// Tokens, for models with no known price (OpenAI, Google): about the cost caps at cheap-model prices.
+export const DEFAULT_UNPRICED_TOKEN_LIMITS = { daily: 2_000_000, monthly: 20_000_000 };
 
 // USD per million tokens, from Anthropic's model docs. Models missing here show tokens only;
 // OpenAI and Google prices are left out until checked against their price pages.
