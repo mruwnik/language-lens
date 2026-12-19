@@ -21,8 +21,8 @@ export const createActiveTimer = ({ onThreshold, thresholdMs = ACTIVE_MS, isFocu
     let total = 0;
     let lastInput = Date.now();
     let last = Date.now();
-    const onInput = () => {
-        lastInput = Date.now();
+    const onInput = e => {
+        if (e.isTrusted) lastInput = Date.now();
     };
     INPUT_EVENTS.forEach(type => document.addEventListener(type, onInput, { capture: true, passive: true }));
     const stop = () => {
@@ -233,7 +233,7 @@ export const showReviewCard = (items, { settings = {}, onAnswer, onClose }) => {
     };
 
     const onKey = e => {
-        if (!engaged || isTyping(e.composedPath()[0]) || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (!e.isTrusted || !engaged || isTyping(e.composedPath()[0]) || e.ctrlKey || e.metaKey || e.altKey) return;
         const action = { ' ': reveal, 1: () => grade('again'), 2: () => grade('good') }[e.key];
         if (!action) return;
         if (e.key === ' ' && revealed) return;
@@ -241,11 +241,13 @@ export const showReviewCard = (items, { settings = {}, onAnswer, onClose }) => {
         action();
     };
 
-    ['pointerenter', 'focusin', 'click'].forEach(type => card.addEventListener(type, () => { engaged = true; }));
-    show.addEventListener('click', reveal);
-    again.addEventListener('click', () => grade('again'));
-    good.addEventListener('click', () => grade('good'));
-    close.addEventListener('click', end);
+    // The page can dispatch events too: only the reader's own engage, reveal or grade.
+    const on = (target, type, fn) => target.addEventListener(type, e => e.isTrusted && fn());
+    ['pointerenter', 'focusin', 'click'].forEach(type => on(card, type, () => { engaged = true; }));
+    on(show, 'click', reveal);
+    on(again, 'click', () => grade('again'));
+    on(good, 'click', () => grade('good'));
+    on(close, 'click', end);
     document.addEventListener('keydown', onKey, true);
 
     render();

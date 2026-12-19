@@ -4,6 +4,7 @@ import { planRuns, piecesFor } from '../src/content/pipeline.js';
 import { createSeenTracker } from '../src/content/seen.js';
 import { buildMatcher } from '../src/lib/textProcessing.js';
 import { japaneseDictionary } from '../src/lib/defaultDictionaries.js';
+import { dispatchTrusted, shadowOf, trustedClick } from './trusted.js';
 
 const words = {
     eat: { native: '食べる', ruby: 'たべる' },
@@ -25,6 +26,9 @@ const callbacks = () => ({
     onReading: jest.fn(),
     onSpeak: jest.fn(),
 });
+
+// The tooltip's contents sit in a closed shadow root.
+const tipOf = word => shadowOf(word.querySelector('.language-lens-tooltip'));
 
 const collectRuns = root => textHolders(root).flatMap(takeText);
 const renderJob = (job, rewrites, c) => piecesFor(job, rewrites).forEach((pieces, node) => renderNode(node, pieces, c));
@@ -113,7 +117,7 @@ describe('local fallback', () => {
         const word = document.querySelector('.language-lens-word');
         expect(word.querySelector(':scope > ruby').textContent).toBe('食た');
         expect(visibleText(word)).toBe('食べる');
-        expect(word.querySelector('.language-lens-tooltip-original').textContent).toBe('eat');
+        expect(tipOf(word).querySelector('.language-lens-tooltip-original').textContent).toBe('eat');
     });
 });
 
@@ -192,7 +196,7 @@ describe('LLM rewrites', () => {
         renderJob(jobs[0], rewrites, ctx());
         expect(visibleText(document.querySelector('p'))).toBe('あなたは ate. The 猫 sat.');
         expect(document.querySelector('.language-lens-grammar').textContent).toBe('は');
-        const originals = [...document.querySelectorAll('.language-lens-tooltip-original')].map(n => n.textContent);
+        const originals = [...document.querySelectorAll('.language-lens-word')].map(w => tipOf(w).querySelector('.language-lens-tooltip-original').textContent);
         expect(originals).toEqual(['You', 'cat']);
     });
 
@@ -278,7 +282,7 @@ describe('DOM bookkeeping', () => {
             { start: 0, end: 11, segments: [{ t: 'I ' }, { w: 'eat', item: 'eat', native: '食べる' }, { t: ' fish.' }], candidates: [{ key: 'eat', surface: 'eat' }] },
             { start: 12, end: 20, segments: [{ t: 'You ' }, { w: 'eat', item: 'eat', native: '食べる' }, { t: '.' }], candidates: [{ key: 'eat', surface: 'eat' }] },
         ], c);
-        document.querySelector('.language-lens-wrong').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        trustedClick(tipOf(document.querySelector('.language-lens-word')).querySelector('.language-lens-wrong'));
         expect(visibleText(document.querySelector('p'))).toBe('I eat fish. You 食べる.');
         expect(c.onWrongHere).toHaveBeenCalledWith('eat', 'I eat fish.', true);
         restoreOriginals(document.body);
@@ -293,7 +297,7 @@ describe('DOM bookkeeping', () => {
             renderNode(document.querySelector('p').firstChild, [
                 { start: 0, end: 12, segments: [{ t: 'Many ' }, { w: 'people', item: 'people', ...seg }, { t: '.' }], candidates: [{ key: 'people', surface: 'people' }] },
             ], c);
-            const tip = document.querySelector('.language-lens-tooltip');
+            const tip = tipOf(document.querySelector('.language-lens-word'));
             return { c, tip, word: document.querySelector('.language-lens-word') };
         };
         const rubyText = el => [...el.querySelectorAll('ruby')].map(r => `${r.firstChild.textContent}/${r.querySelector('rt').textContent}`);
@@ -303,7 +307,7 @@ describe('DOM bookkeeping', () => {
             expect(rubyText(tip.querySelector('.language-lens-translation-reading'))).toEqual(['人々/ひとびと']);
             expect(tip.querySelector('.language-lens-entry').textContent).toBe('← 人 (ひと)');
             expect(rubyText(word.firstChild.parentNode).slice(0, 1)).toEqual(['人々/ひとびと']);
-            tip.querySelector('.language-lens-speak-icon').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+            trustedClick(tip.querySelector('.language-lens-speak-icon'));
             expect(c.onSpeak).toHaveBeenCalledWith('people', '人々');
         });
 
@@ -324,7 +328,7 @@ describe('DOM bookkeeping', () => {
                 piece(8, 14, { native: '選んだ', reading: 'えらんだ' }, '.'),
             ], c);
             const [first, second] = document.querySelectorAll('.language-lens-word');
-            expect(rubyText(first)).toEqual(['選/えら', '選/えら']);
+            expect([...rubyText(first), ...rubyText(tipOf(first))]).toEqual(['選/えら', '選/えら']);
             expect(rubyText(second)[0]).toBe('選/えら');
             expect(visibleText(second)).toBe('選んだ');
             expect(c.onReading).toHaveBeenCalledTimes(1);
@@ -347,7 +351,7 @@ describe('DOM bookkeeping', () => {
                 { start: 0, end: 5, segments: [{ w: 'good', item: 'good', native: '良い', reading: 'よい' }, { t: '.' }], candidates: [] },
             ], c);
             const word = document.querySelector('.language-lens-word');
-            expect(rubyText(word)).toEqual(['良/よ', '良/よ']);
+            expect([...rubyText(word), ...rubyText(tipOf(word))]).toEqual(['良/よ', '良/よ']);
             expect(visibleText(document.querySelector('p'))).toBe('良い.');
         });
 
@@ -368,14 +372,14 @@ describe('DOM bookkeeping', () => {
         let c;
         let word;
         let x = 0;
-        const move = (dx = 1) => word.dispatchEvent(new window.MouseEvent('pointermove', { bubbles: true, clientX: (x += dx), clientY: 5 }));
+        const move = (dx = 1) => dispatchTrusted(word, new window.MouseEvent('pointermove', { bubbles: true, clientX: (x += dx), clientY: 5 }));
         // The pointer comes over the word by moving.
         const enter = () => {
-            word.dispatchEvent(new window.MouseEvent('mouseenter'));
+            dispatchTrusted(word, new window.MouseEvent('mouseenter'));
             move();
         };
-        const leave = () => word.dispatchEvent(new window.MouseEvent('mouseleave'));
-        const click = cls => word.querySelector(cls).dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        const leave = () => dispatchTrusted(word, new window.MouseEvent('mouseleave'));
+        const click = cls => trustedClick(tipOf(word).querySelector(cls));
         beforeEach(() => {
             jest.useFakeTimers();
             document.body.innerHTML = '<p>I eat.</p>';
@@ -398,12 +402,12 @@ describe('DOM bookkeeping', () => {
         });
 
         test('a word scrolled under a still pointer is not asking, until the pointer moves', () => {
-            word.dispatchEvent(new window.MouseEvent('mouseenter'));
+            dispatchTrusted(word, new window.MouseEvent('mouseenter'));
             move(0); // synthetic move after a scroll: same place
             jest.advanceTimersByTime(2000);
             leave();
             expect(c.onAsk).not.toHaveBeenCalled();
-            word.dispatchEvent(new window.MouseEvent('mouseenter'));
+            dispatchTrusted(word, new window.MouseEvent('mouseenter'));
             jest.advanceTimersByTime(1000);
             move();
             jest.advanceTimersByTime(399);
@@ -431,13 +435,13 @@ describe('DOM bookkeeping', () => {
             leave();
             expect(c.onKnew).toHaveBeenCalledWith('eat');
             expect(c.onAsk).not.toHaveBeenCalled();
-            expect(word.querySelector('.language-lens-knew').disabled).toBe(true);
+            expect(tipOf(word).querySelector('.language-lens-knew').disabled).toBe(true);
         });
 
         test('the answers are one compact row under the word', () => {
-            const answers = [...word.querySelectorAll('.language-lens-answer')].map(b => b.textContent);
+            const answers = [...tipOf(word).querySelectorAll('.language-lens-answer')].map(b => b.textContent);
             expect(answers).toEqual(['✓ got it', '✗ wrong here']);
-            expect(word.querySelector('.language-lens-translation-item .language-lens-speak-icon')).not.toBeNull();
+            expect(tipOf(word).querySelector('.language-lens-translation-item .language-lens-speak-icon')).not.toBeNull();
         });
 
         test('wrong here puts the sentence back in English and reports it, without asking', () => {
@@ -456,8 +460,23 @@ describe('DOM bookkeeping', () => {
             jest.advanceTimersByTime(500);
             word.remove();
             renderNode(document.querySelector('p').appendChild(document.createTextNode('I eat.')), [{ start: 2, end: 5, word: { key: 'eat', surface: 'eat' } }], c);
-            document.querySelector('.language-lens-word').dispatchEvent(new window.MouseEvent('mouseenter'));
+            dispatchTrusted(document.querySelector('.language-lens-word'), new window.MouseEvent('mouseenter'));
             expect(c.onAsk).not.toHaveBeenCalled();
+        });
+
+        test('the tooltip is out of the page\'s reach, and events the page makes up are ignored', () => {
+            expect(word.querySelector('.language-lens-tooltip').shadowRoot).toBeNull();
+            expect(word.querySelector('.language-lens-knew')).toBeNull();
+            const fake = (target, type) => target.dispatchEvent(new window.MouseEvent(type, { bubbles: true, clientX: (x += 1) }));
+            fake(word, 'mouseenter');
+            fake(word, 'pointermove');
+            jest.advanceTimersByTime(1000);
+            fake(word, 'mouseleave');
+            expect(c.onAsk).not.toHaveBeenCalled();
+            ['.language-lens-knew', '.language-lens-wrong', '.language-lens-speak-icon'].forEach(cls => fake(tipOf(word).querySelector(cls), 'click'));
+            expect(c.onKnew).not.toHaveBeenCalled();
+            expect(c.onWrongHere).not.toHaveBeenCalled();
+            expect(c.onSpeak).not.toHaveBeenCalled();
         });
 
         test('a hover still held when the page goes away counts', () => {
@@ -714,7 +733,7 @@ describe('sentences across inline markup', () => {
             { t: 'Last time I went to the ' }, { w: 'library', item: 'library', native: '図書館', reading: 'としょかん', c: 0 },
             { t: ' and saw a good ' }, { w: 'book', item: 'book', native: '本', reading: 'ほん', c: 1 }, { t: '.' },
         ] }, c);
-        document.querySelectorAll('.language-lens-word')[1].querySelector('.language-lens-wrong').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        trustedClick(tipOf(document.querySelectorAll('.language-lens-word')[1]).querySelector('.language-lens-wrong'));
         const p = document.querySelector('p');
         expect(visibleText(p)).toBe('Last time I went to the library and saw a good book.');
         expect(p.querySelector('.language-lens-word')).toBeNull();
@@ -726,7 +745,7 @@ describe('sentences across inline markup', () => {
         jobs[0].parts[0].fallback = sentences[0].candidates[0];
         const c = ctx({ words: lib });
         renderJob(jobs[0], {}, c);
-        document.querySelector('.language-lens-wrong').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        trustedClick(tipOf(document.querySelector('.language-lens-word')).querySelector('.language-lens-wrong'));
         expect(c.onWrongHere).toHaveBeenCalledWith('eat', 'We really eat fish.', false);
     });
 

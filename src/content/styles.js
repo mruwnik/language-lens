@@ -40,6 +40,21 @@ export const TOOLTIP_STYLES = `
     height: 20px;
     bottom: 100%;
 }
+/* Kanji stay together under a longer reading instead of spreading to its width. */
+.language-lens-word ruby {
+    ruby-align: center;
+}
+.language-lens-grammar {
+    color: #8a4b08;
+}
+`;
+
+// Inside the tooltip's closed shadow root, where page CSS can't restyle the answers.
+export const TOOLTIP_INNER_STYLES = `
+/* Kanji stay together under a longer reading instead of spreading to its width. */
+ruby {
+    ruby-align: center;
+}
 .language-lens-tooltip-original {
     display: block;
     color: #666;
@@ -67,10 +82,6 @@ export const TOOLTIP_STYLES = `
     line-height: 1.6;
     white-space: nowrap;
 }
-/* Kanji stay together under a longer reading instead of spreading to its width. */
-.language-lens-word ruby {
-    ruby-align: center;
-}
 .language-lens-translation-reading rt {
     font-size: 0.5em;
     color: #555;
@@ -80,9 +91,6 @@ export const TOOLTIP_STYLES = `
     display: block;
     font-size: 12px;
     color: #666;
-}
-.language-lens-grammar {
-    color: #8a4b08;
 }
 .language-lens-speak-icon svg {
     display: inline-block;

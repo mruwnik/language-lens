@@ -1,6 +1,6 @@
 // Everything inserted into pages is built with DOM APIs and textContent: page text and LLM
 // output are untrusted.
-import { SPEAKER_ICON_PATH } from './styles.js';
+import { SPEAKER_ICON_PATH, TOOLTIP_INNER_STYLES } from './styles.js';
 import { getDisplayParts, rubySegments } from '../lib/wordDisplay.js';
 import { splitSentences, isKanji } from '../lib/textProcessing.js';
 
@@ -197,30 +197,39 @@ export const endHover = () => {
     if (h && h.since !== null && h.el.isConnected && !h.answered && Date.now() - h.since >= ASK_HOVER_MS) h.ctx.onAsk(h.item);
 };
 
+// Pages can dispatch events too; only the reader's own may count as asking or answering.
+const trusted = fn => e => {
+    if (e.isTrusted) fn(e);
+};
+
 // Browsers send moves after a scroll with the pointer where it was; only a new place is moving.
-const pointerMoved = e => {
+const pointerMoved = trusted(e => {
     movedLast = !lastPoint || lastPoint.x !== e.clientX || lastPoint.y !== e.clientY;
     lastPoint = { x: e.clientX, y: e.clientY };
-};
+});
 if (typeof document !== 'undefined') document.addEventListener('pointermove', pointerMoved, { capture: true, passive: true });
 
 const answerButton = (className, label, title, onClick) => {
     const button = el('button', `language-lens-answer ${className}`, label);
     button.type = 'button';
     button.title = title;
-    button.addEventListener('click', e => {
+    button.addEventListener('click', trusted(e => {
         e.preventDefault();
         e.stopPropagation();
         if (hovering) hovering.answered = true;
         button.parentNode.querySelectorAll('button').forEach(b => { b.disabled = true; });
         onClick();
-    });
+    }));
     return button;
 };
 
 /** Explains what the page shows: `shown` {native, ruby?}, and the entry when they differ. */
 const tooltip = (original, entry, shown, id, sentence, ctx) => {
-    const tip = el('span', 'language-lens-tooltip');
+    const host = el('span', 'language-lens-tooltip');
+    const root = host.attachShadow({ mode: 'closed' });
+    const style = el('style');
+    style.textContent = TOOLTIP_INNER_STYLES;
+    const tip = document.createDocumentFragment();
     tip.appendChild(el('span', 'language-lens-tooltip-original', original));
     const item = el('span', 'language-lens-translation-item');
     const reading = el('span', 'language-lens-translation-reading');
@@ -228,12 +237,12 @@ const tooltip = (original, entry, shown, id, sentence, ctx) => {
     item.appendChild(reading);
     const speak = el('span', 'language-lens-speak-icon');
     speak.appendChild(speakerIcon());
-    speak.addEventListener('click', e => {
+    speak.addEventListener('click', trusted(e => {
         e.preventDefault();
         e.stopPropagation();
         if (hovering) hovering.answered = true;
         ctx.onSpeak(id, shown.native);
-    });
+    }));
     item.appendChild(speak);
     tip.appendChild(item);
     if (shown.native !== entry.native) {
@@ -247,7 +256,8 @@ const tooltip = (original, entry, shown, id, sentence, ctx) => {
         ctx.onWrongHere(id, sentence.text, sentence.fromLlm);
     }));
     tip.appendChild(answers);
-    return tip;
+    root.append(style, tip);
+    return host;
 };
 
 /**
@@ -289,16 +299,16 @@ const wordElement = (id, original, form, sentence, ctx) => {
     forms.set(span, form);
     span.appendChild(displayPart(span, entry, ctx.settings));
     span.appendChild(tooltip(original, entry, { native: form.native, ruby: reading, note: form.note }, id, sentence, ctx));
-    span.addEventListener('mouseenter', () => {
+    span.addEventListener('mouseenter', trusted(() => {
         endHover();
         hovering = { item: id, el: span, since: null, answered: false, ctx };
-    });
-    span.addEventListener('pointermove', () => {
+    }));
+    span.addEventListener('pointermove', trusted(() => {
         if (hovering?.el === span && hovering.since === null && movedLast) hovering.since = Date.now();
-    });
-    span.addEventListener('mouseleave', () => {
+    }));
+    span.addEventListener('mouseleave', trusted(() => {
         if (hovering?.el === span) endHover();
-    });
+    }));
     contexts.set(span, {
         sentence: sentence.text,
         surface: original,

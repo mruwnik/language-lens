@@ -1,5 +1,6 @@
 import { jest } from '@jest/globals';
 import { localDay, isoLocal, fold } from '../src/lib/fsrs.js';
+import { dispatchTrusted, trustedClick } from './trusted.js';
 import { createActiveTimer, pickReviewWords, showReviewCard, ACTIVE_MS, IDLE_MS } from '../src/content/reviewCard.js';
 
 const MIN = 60000;
@@ -20,7 +21,7 @@ describe('active reading time', () => {
     });
     const readFor = ms => {
         for (let t = 0; t < ms; t += MIN) {
-            document.dispatchEvent(new Event('scroll'));
+dispatchTrusted(document, new Event('scroll'));
             jest.advanceTimersByTime(Math.min(MIN, ms - t));
         }
     };
@@ -37,7 +38,7 @@ describe('active reading time', () => {
 
     test('time without input for two minutes, or unfocused, does not count', () => {
         expect(IDLE_MS).toBe(2 * MIN);
-        document.dispatchEvent(new Event('keydown'));
+dispatchTrusted(document, new Event('keydown'));
         jest.advanceTimersByTime(30 * MIN); // counts the first two minutes only
         focused = false;
         readFor(30 * MIN);
@@ -118,7 +119,7 @@ describe('the card', () => {
         jest.useRealTimers();
     });
     const q = sel => card.root.querySelector(sel);
-    const press = key => document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    const press = key => dispatchTrusted(document, new KeyboardEvent('keydown', { key, bubbles: true }));
 
     test('lives in a closed shadow root at the end of the page', () => {
         const host = document.body.lastElementChild;
@@ -131,7 +132,7 @@ describe('the card', () => {
         expect(q('.word').textContent).toBe('食たべる');
         expect(q('.answer').hidden).toBe(true);
         expect(q('.grades').hidden).toBe(true);
-        q('.show').click();
+        trustedClick(q('.show'));
         expect(q('.answer').hidden).toBe(false);
         expect(q('.gloss').textContent).toBe('eat, eats');
         expect(q('.sentence').textContent).toBe('I eat fish.');
@@ -147,7 +148,7 @@ describe('the card', () => {
             { key: 'kana', word: { native: 'もう' }, sentence: 'Once more.' },
         ], { onAnswer: () => {} });
         const ruby = () => [...q('.word').querySelectorAll('ruby')].map(r => `${r.firstChild.textContent}/${r.querySelector('rt').textContent}`);
-        card.root.querySelector('.card').dispatchEvent(new Event('pointerenter'));
+dispatchTrusted(card.root.querySelector('.card'), new Event('pointerenter'));
         expect(ruby()).toEqual([]);
         press(' ');
         expect(ruby()).toEqual(['猫/ねこ']);
@@ -163,23 +164,23 @@ describe('the card', () => {
     test('the highlight is the occurrence the word stood for', () => {
         card.close();
         card = showReviewCard([{ key: 'eat', word: { native: '食べる' }, sentence: 'You eat, I eat.', surface: 'eat', at: 11 }], { onAnswer: () => {} });
-        q('.show').click();
+        trustedClick(q('.show'));
         expect(q('.sentence').innerHTML).toBe('You eat, I <mark>eat</mark>.');
     });
 
     test('keys do nothing until the reader engages with the card, so space still scrolls', () => {
         const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
-        document.dispatchEvent(space);
+        dispatchTrusted(document, space);
         press('2');
         expect(space.defaultPrevented).toBe(false);
         expect(q('.answer').hidden).toBe(true);
-        q('.show').dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+dispatchTrusted(q('.show'), new FocusEvent('focusin', { bubbles: true }));
         press(' ');
         expect(q('.answer').hidden).toBe(false);
     });
 
     test('keys: space shows, 1 is again, 2 is good; the last answer says done and fades away', () => {
-        q('.card').dispatchEvent(new Event('pointerenter'));
+dispatchTrusted(q('.card'), new Event('pointerenter'));
         press('1');
         expect(answers).toEqual([]); // not before the answer is shown
         press(' ');
@@ -187,8 +188,8 @@ describe('the card', () => {
         expect(answers).toEqual([['eat', 'good']]);
         expect(q('.progress').textContent).toBe('2 / 2');
         expect(q('.word').textContent).toBe('猫');
-        q('.show').click();
-        q('.again').click();
+        trustedClick(q('.show'));
+        trustedClick(q('.again'));
         expect(answers).toEqual([['eat', 'good'], ['cat', 'again']]);
         expect(q('.done').hidden).toBe(false);
         jest.advanceTimersByTime(3000);
@@ -196,9 +197,24 @@ describe('the card', () => {
         expect(closed).toHaveBeenCalledTimes(1);
     });
 
-    test('closing records nothing more', () => {
+    test('keys, clicks and engagement the page makes up do nothing', () => {
+        q('.card').dispatchEvent(new Event('pointerenter'));
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+        expect(q('.answer').hidden).toBe(true);
+        dispatchTrusted(q('.card'), new Event('pointerenter'));
         q('.show').click();
+        expect(q('.answer').hidden).toBe(true);
+        press(' ');
+        q('.good').click();
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true }));
         q('.close').click();
+        expect(answers).toEqual([]);
+        expect(closed).not.toHaveBeenCalled();
+    });
+
+    test('closing records nothing more', () => {
+        trustedClick(q('.show'));
+        trustedClick(q('.close'));
         press('2');
         expect(answers).toEqual([]);
         expect(document.body.children).toHaveLength(1);
@@ -207,10 +223,10 @@ describe('the card', () => {
 
     test('keys typed into the page\'s fields are left alone, in shadow DOM too', () => {
         const input = document.body.appendChild(document.createElement('input'));
-        input.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+dispatchTrusted(input, new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
         const widget = document.body.appendChild(document.createElement('div'));
         const inner = widget.attachShadow({ mode: 'open' }).appendChild(document.createElement('textarea'));
-        inner.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, composed: true }));
+dispatchTrusted(inner, new KeyboardEvent('keydown', { key: ' ', bubbles: true, composed: true }));
         expect(q('.answer').hidden).toBe(true);
     });
 });

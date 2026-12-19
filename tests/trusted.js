@@ -9,3 +9,13 @@ export const dispatchTrusted = (target, event) => {
 };
 
 export const trustedClick = target => dispatchTrusted(target, new MouseEvent('click', { bubbles: true, cancelable: true }));
+
+// Closed shadow roots, as only the extension that made them can reach them.
+const shadows = new WeakMap();
+const attach = Element.prototype.attachShadow;
+Element.prototype.attachShadow = function (init) {
+    const root = attach.call(this, init);
+    shadows.set(this, root);
+    return root;
+};
+export const shadowOf = host => shadows.get(host);

@@ -1,5 +1,7 @@
 import { jest } from '@jest/globals';
-import { trustedClick } from './trusted.js';
+import { dispatchTrusted, shadowOf, trustedClick } from './trusted.js';
+
+const tipOf = word => shadowOf(word.querySelector('.language-lens-tooltip'));
 
 // What siteDecision says for a URL; 'process' unless a test says otherwise.
 let mockSite;
@@ -141,7 +143,7 @@ test('a sentence through links and emphasis goes out whole and comes back with i
     expect(visible(p)).toBe('I 食べる 魚 today.');
     expect(p.querySelector('a[href="/x"] .language-lens-word')).not.toBeNull();
     expect(p.querySelector('b .language-lens-word')).not.toBeNull();
-    p.querySelector('.language-lens-wrong').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    trustedClick(tipOf(p.querySelector('.language-lens-word')).querySelector('.language-lens-wrong'));
     expect(visible(p)).toBe('I eat fish today.');
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'MARK_BAD_REWRITE', sentence: 'I eat fish today.' }));
 
@@ -166,7 +168,7 @@ test('wrong here shows the sentence in English, records it, and that word is nev
     await start();
     const p = document.querySelector('p');
     expect(visible(p)).toBe('I 食べる 魚.');
-    p.querySelector('.language-lens-wrong').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    trustedClick(tipOf(p.querySelector('.language-lens-word')).querySelector('.language-lens-wrong'));
     expect(visible(p)).toBe('I eat fish.');
     expect(browser.runtime.sendMessage).toHaveBeenCalledWith({
         type: 'MARK_BAD_REWRITE', lang: 'ja', sentence: 'I eat fish.', item: '食べる', native: '食べる', fromLlm: true,
@@ -182,7 +184,7 @@ test('wrong here shows the sentence in English, records it, and that word is nev
 test('"got it" in the tooltip is recorded as hard', async () => {
     document.body.innerHTML = '<p>I eat fish.</p>';
     await start();
-    document.querySelector('.language-lens-knew').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    trustedClick(tipOf(document.querySelector('.language-lens-word')).querySelector('.language-lens-knew'));
     await advance(10);
     const events = browser.runtime.sendMessage.mock.calls.flat().filter(m => m.type === 'RECORD_EVENTS').flatMap(m => m.events);
     expect(events.map(e => e.event)).toEqual(['hard']);
@@ -216,7 +218,7 @@ test('a key with several items offers them all; the one the rewrite picked is sh
     expect(sent('RECORD_EVENTS').flatMap(m => m.events).map(e => [e.item, e.event])).toEqual([['回', 'recognized']]);
     expect(sent('RECORD_SHOWN').flatMap(m => m.shown)).toEqual([{ item: '回', kanji: ['回'] }]);
 
-    p.querySelector('.language-lens-wrong').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    trustedClick(tipOf(p.querySelector('.language-lens-word')).querySelector('.language-lens-wrong'));
     expect(sent('MARK_BAD_REWRITE')[0]).toMatchObject({ item: '回', native: '回' });
     const old = storage.ja;
     storage.ja = { ...old, items: { ...old.items, 猫: { keys: ['cat'] } } };
@@ -235,7 +237,7 @@ test('after ten minutes of reading, a review card asks about words this page sho
     await start();
     await advance(2000); // seen for a second
     for (let minute = 0; minute < 10; minute++) {
-        document.dispatchEvent(new Event('scroll'));
+        dispatchTrusted(document, new Event('scroll'));
         await advance(60000);
     }
     await advance(2000);
@@ -252,7 +254,7 @@ test('no card when fewer than three words were shown', async () => {
     document.body.innerHTML = '<p>I eat fish.</p>';
     await start();
     for (let minute = 0; minute < 12; minute++) {
-        document.dispatchEvent(new Event('scroll'));
+        dispatchTrusted(document, new Event('scroll'));
         await advance(60000);
     }
     expect(browser.runtime.sendMessage.mock.calls.some(([m]) => m.type === 'REVIEW_SLOT')).toBe(false);
