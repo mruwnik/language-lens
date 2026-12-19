@@ -297,6 +297,26 @@ const rename = (data, outbox, from, to) => {
 
 const tagFor = (item, id) => item?.reading || item?.keys?.[0] || 'word';
 
+// What creating an item sends; a creation refused for good waits until this changes.
+const creationSignature = item => JSON.stringify([item.reading ?? null, item.gloss ?? null, item.keys, item.kind ?? 'word']);
+
+/** An unsynced item whose creation the server refused as it stands; its events wait with it. */
+export const isRefused = item => !item.synced && item.refused !== undefined && item.refused === creationSignature(item);
+
+/**
+ * Queued field entries the server hasn't had yet, applied over an adopted item the way the
+ * server will: explicit edits replace, automatic ones fill empty fields and add keys.
+ */
+const reapplyEdits = (item, outbox, id) => outbox
+    .filter(e => e.item === id && !e.event)
+    .forEach(e => {
+        const explicit = e.source !== 'lens';
+        if (Array.isArray(e.keys)) item.keys = explicit ? [...e.keys] : [...new Set([...item.keys, ...e.keys])];
+        ['reading', 'gloss'].forEach(f => {
+            if (e[f] != null && (explicit || !item[f])) item[f] = e[f];
+        });
+    });
+
 /** What to do with a rejected entry; returns true to keep it queued. */
 const handleRejection = (data, outbox, rejection) => {
     const { item: id, error } = rejection;
@@ -352,23 +372,38 @@ const adopt = (data, outbox, serverItem) => {
         if (serverItem[f] != null) item[f] = serverItem[f];
     });
     item.base = Object.fromEntries(STATE_FIELDS.map(f => [f, serverItem[f] ?? null]));
+    reapplyEdits(item, outbox, id);
     item.synced = true;
     delete item.createAsEdit;
+    delete item.refused;
     item.seq = serverItem.seq;
     return id;
 };
 
 /**
  * Applies a /learn/sync response. `sent`: outbox ids in the request, which leave the outbox
- * unless kept by a rejection. `sync`: {server, deck, cursor, config} to remember.
+ * unless kept by a rejection; `created`: ids of the creation entries sent. `sync`: {server,
+ * deck, cursor, config} to remember.
  */
-export const applySync = (lang, { sent = [], response, sync, reset = false }) => write(lang, ({ data, outbox }) => {
+export const applySync = (lang, { sent = [], created = [], response, sync, reset = false }) => write(lang, ({ data, outbox }) => {
     if (reset) Object.values(data.items).forEach(item => { item.synced = false; });
     const kept = new Set();
     const touched = new Set();
+    const creations = new Set(created);
+    const refused = new Set();
     (response.rejected ?? []).forEach(rejection => {
-        if (handleRejection(data, outbox, rejection) && rejection.id) kept.add(rejection.id);
+        if (handleRejection(data, outbox, rejection)) {
+            if (rejection.id) kept.add(rejection.id);
+        } else if (creations.has(rejection.id) && Object.hasOwn(data.items, rejection.item ?? '')) {
+            const item = data.items[rejection.item];
+            item.refused = creationSignature(item);
+            refused.add(rejection.item);
+        }
         touched.add(rejection.item);
+    });
+    // Events sent alongside a refused creation wait with it.
+    outbox.forEach(e => {
+        if (refused.has(e.item)) kept.add(e.id);
     });
     const acked = new Set(sent.filter(id => !kept.has(id)));
     const remaining = outbox.filter(e => !acked.has(e.id));

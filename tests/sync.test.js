@@ -10,13 +10,14 @@ let server;
 
 // The server's /learn/sync rules (local_mcp/lib/learn.py) in miniature.
 const fakeServer = () => {
-    const s = { items: {}, events: [], seq: 0, budget: 5, token: 'A1', refreshToken: 'R1', bodies: [], refreshes: 0 };
+    const s = { items: {}, events: [], seq: 0, budget: 5, refuse: new Set(), token: 'A1', refreshToken: 'R1', bodies: [], refreshes: 0 };
     s.put = (item, fields = {}, events = []) => {
         s.items[item] = { item, keys: [], reading: null, gloss: null, kind: 'word', ...fields };
         events.forEach(e => s.events.push({ id: `seed-${s.events.length}`, item, ...e }));
         s.items[item] = { ...s.items[item], ...fold(s.events.filter(e => e.item === item)), seq: ++s.seq };
     };
     const apply = e => {
+        if (s.refuse.has(e.item)) return { error: 'keys must be a list of strings' };
         let row = s.items[e.item];
         const auto = e.source === 'lens';
         if (!row && Object.keys(s.items).some(k => k.startsWith(`${e.item}#`))) {
@@ -196,6 +197,41 @@ test('rejections: budget stays queued, conflicts on synced items take the server
     });
     expect(errors).toHaveBeenCalledTimes(1);
     errors.mockRestore();
+});
+
+test('a creation refused for good is not sent again, nor its events, until the item changes', async () => {
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+    server.refuse.add('私');
+    await store().recordEvents('ja', [{ item: '私', event: 'good', ts: '2026-12-19T12:00:00+09:00' }]);
+    await sync.syncAll();
+    const sentFor = item => server.bodies.flatMap(b => b.events).filter(e => e.item === item);
+    expect(sentFor('私').map(e => e.event ?? 'create')).toEqual(['create', 'good']);
+    expect(queued().map(e => [e.item, e.event])).toEqual([['私', 'good']]);
+    expect(items()['猫']).toMatchObject({ synced: true });
+
+    await sync.syncAll();
+    expect(sentFor('私')).toHaveLength(2);
+
+    server.refuse.clear();
+    await store().updateVocab('ja', { words: { me: { native: '私', ruby: 'わたし' } } });
+    await sync.syncAll();
+    expect(sentFor('私').map(e => e.event ?? 'create')).toEqual(['create', 'good', 'create', 'good']);
+    expect(items()['私']).toMatchObject({ synced: true, confirmed: true });
+    errors.mockRestore();
+});
+
+test('a server item adopted while a local edit of it is still queued keeps the edit', async () => {
+    await sync.syncAll();
+    await store().updateVocab('ja', { words: { kitty: { native: '猫', ruby: 'ねこ' } } });
+    const edit = queued().find(e => e.item === '猫' && e.keys);
+    expect(edit).toMatchObject({ keys: ['cat', 'kitty'], source: 'lens-edit' });
+    // The server changed the item meanwhile; the edit hasn't gone yet.
+    await store().applySync('ja', {
+        sent: [],
+        response: { items: [{ ...server.items['猫'], keys: ['cat', 'puss'], gloss: 'a cat', seq: 99 }], cursor: 99 },
+        sync: storage.ja.sync,
+    });
+    expect(items()['猫']).toMatchObject({ keys: ['cat', 'kitty'], gloss: 'a cat' });
 });
 
 test('ambiguous fronts go to the candidate with the same reading', async () => {

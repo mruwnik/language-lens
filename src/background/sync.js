@@ -3,7 +3,7 @@
 // gets back, refolding events not yet sent on top. Standalone it schedules on its own.
 import { connect, refresh, needsLogin } from '../lib/oauth.js';
 import { isoLocal } from '../lib/fsrs.js';
-import { readLang, applySync, uuid } from './vocabStore.js';
+import { readLang, applySync, uuid, isRefused } from './vocabStore.js';
 import { defaultDictionaries } from '../lib/defaultDictionaries.js';
 
 export const SETTINGS_KEY = 'syncSettings';
@@ -108,7 +108,7 @@ export const logout = () => browser.storage.local.remove(AUTH_KEY);
 const creations = (data, outbox) => {
     const queued = new Set(outbox.map(e => e.item));
     return Object.entries(data.items)
-        .filter(([id, item]) => !item.synced && (item.keys.length || queued.has(id)))
+        .filter(([id, item]) => !item.synced && !isRefused(item) && (item.keys.length || queued.has(id)))
         .map(([id, item]) => ({
             id: uuid(),
             ts: isoLocal(),
@@ -129,11 +129,15 @@ const byTime = outbox => outbox
 const round = async (lang, { server, deck, reset }, { pullOnly = false } = {}) => {
     const { data, outbox } = await readLang(lang);
     const cursor = reset ? 0 : data?.sync?.cursor ?? 0;
-    const pending = pullOnly || !data ? [] : byTime(outbox).slice(0, BATCH);
-    const events = pullOnly || !data ? [] : [...creations(data, outbox), ...pending];
+    // Events of an item the server refused to create would create it bare; they wait with it.
+    const waiting = new Set(Object.keys(data?.items ?? {}).filter(id => isRefused(data.items[id])));
+    const pending = pullOnly || !data ? [] : byTime(outbox.filter(e => !waiting.has(e.item))).slice(0, BATCH);
+    const created = pullOnly || !data ? [] : creations(data, outbox);
+    const events = [...created, ...pending];
     const response = await post(`${server}/learn/sync`, { deck, device: await device(), cursor, events });
     const result = await applySync(lang, {
         sent: pending.map(e => e.id),
+        created: created.map(e => e.id),
         response,
         reset,
         sync: { server, deck, cursor: response.cursor, config: response.config },
