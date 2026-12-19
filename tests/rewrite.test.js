@@ -303,6 +303,13 @@ describe('parseRewrites', () => {
             .toEqual({ s8: segments });
     });
 
+    test('"w" may name the matched text instead of the key', () => {
+        const s = sentence('Japanese uses thousands of characters.', ['characters', 'character']);
+        const segments = [{ t: 'Japanese uses thousands of ' }, { w: 'characters', item: '文字', native: '文字', reading: 'もじ' }, { t: '.' }];
+        const parsed = parseRewrites(reply([{ id: 'x', segments }]), [s], 0, { character: [word('文字', 'もじ')] }, 'ja');
+        expect(parsed.x[1]).toEqual({ w: 'character', item: '文字', native: '文字', reading: 'もじ' });
+    });
+
     test('a sentence named twice in one reply is rejected', () => {
         expect(parseRewrites(reply([{ id: 's1', segments: good }, { id: 's1', segments: good }]), [s1], 0, vocab)).toEqual({});
     });

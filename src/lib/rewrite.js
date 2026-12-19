@@ -8,7 +8,7 @@
 import { isKanji } from './textProcessing.js';
 
 // Part of every cache key: bump it when the prompt or validator changes what a rewrite means.
-export const PROMPT_VERSION = 4;
+export const PROMPT_VERSION = 5;
 
 const MIN_OVERLAP = 0.7;
 const MAX_FIELD_LENGTH = 60;
@@ -123,7 +123,7 @@ Replace a candidate when its meaning here is the word's meaning. Keep it in Engl
 - it is a grammatical or idiomatic use whose meaning isn't the word's ("go ahead", "come up with", "make do", "it's about time");
 - the sense differs: "hot sauce" means spicy, not 暑い (hot weather); "see a doctor" means consult, not 見る;
 - idiomatic Japanese would use a different word here: wear = 着る does not replace "wear shoes" (履く); play = 遊ぶ does not replace "play the piano" (弾く).
-"native" must be a form of the word you picked, never a different word. Prefer the word's plain form with the English modifier kept ("more 重要") over building a construction the word doesn't have; a one-word English comparative such as "better" stays English.
+"native" must be a form of the word you picked, never a different word. Prefer the word's plain form with the English modifier kept ("more 重要") over building a construction the word doesn't have.
 
 Grammar in the Japanese form: if "native" carries some grammar (negation, comparison with より, tense, potential, passive), drop the English words for it. Never express it twice: not "don't 知らない", not "a より良い term than". If you keep the English words, use the plain form.
 Copy numbers, punctuation and spacing exactly as written.
@@ -287,7 +287,11 @@ const reject = reason => {
 /** Returns normalized segments; throws Rejected if the rewrite can't be trusted. */
 const validateSegments = (segments, sentence, level, vocab, lang) => {
     if (!Array.isArray(segments)) reject('segments is not a list');
-    const keyByLower = new Map(sentence.candidates.map(c => [c.key.toLowerCase(), c.key]));
+    // Models sometimes name the matched text ("characters") rather than its key.
+    const keyByLower = new Map([
+        ...sentence.candidates.map(c => [c.surface.toLowerCase(), c.key]),
+        ...sentence.candidates.map(c => [c.key.toLowerCase(), c.key]),
+    ]);
     // Where each candidate sits, in tokens, so a key that matched twice is assigned to the
     // occurrence the English written so far leads up to, not just the first one.
     const unused = sentence.candidates.map(c => ({ ...c, at: tokens(sentence.text.slice(0, c.start)).length }));
