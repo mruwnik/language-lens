@@ -176,8 +176,10 @@ const request = items => {
         const ctx = renderContext();
         [...waiting].forEach(job => {
             if (!job.parts.every(p => p.id in rewrites)) return;
-            const intact = job.nodes.every((node, i) => node.nodeValue === job.texts[i] && node.parentNode);
-            if (intact) piecesFor(job, rewrites).forEach((pieces, node) => renderNode(node, pieces, ctx));
+            const unchanged = job.nodes.filter((node, i) => node.nodeValue === job.texts[i] && node.parentNode);
+            if (unchanged.length === job.nodes.length) piecesFor(job, rewrites).forEach((pieces, node) => renderNode(node, pieces, ctx));
+            // The changed nodes stay taken, so text that keeps changing isn't asked for again and again.
+            else releaseText(unchanged);
             jobDone(job);
         });
     });

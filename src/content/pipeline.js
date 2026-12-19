@@ -247,18 +247,47 @@ const fallbackPieces = (job, part) => {
     }]]]);
 };
 
+// A sentence inside one node renders exactly as validated, reordered or with grammar anywhere.
+const wholePiece = (job, part, segments) => {
+    const at = i => job.at[part.start + i];
+    const piece = at(0).piece;
+    if (!at(part.text.length - 1) || at(part.text.length - 1).piece !== piece) return null;
+    const used = new Set();
+    const placed = [];
+    for (const seg of segments) {
+        if (seg.w === undefined) {
+            placed.push(seg);
+            continue;
+        }
+        const index = Number.isInteger(seg.c) ? seg.c : part.candidates.findIndex((c, i) => !used.has(i) && c.key === seg.w);
+        const c = part.candidates[index];
+        if (!c || used.has(index)) return null;
+        used.add(index);
+        placed.push({ ...seg, surface: c.surface, at: at(c.start).offset });
+    }
+    return new Map([[job.run[piece], [{
+        start: at(0).offset, end: at(part.text.length - 1).offset + 1, segments: placed, sentence: part.text, group: part.group,
+    }]]]);
+};
+
+const placed = (job, part, segments) => {
+    const whole = wholePiece(job, part, segments);
+    if (whole) return whole;
+    const edits = editsFor(part, segments);
+    return edits && projectSentence(job, part, edits);
+};
+
 /**
  * Turns a job plus rewrites ({id: segments | null}) into render pieces per text node, with
- * node offsets: Map(node -> pieces), with every node of the run. A missing or null rewrite, or one that can't be placed
- * across the run's markup, means the sentence's local fallback, if it has one.
+ * node offsets: Map(node -> pieces), with every node of the run. A missing or null rewrite,
+ * or one that can't be placed across the run's markup, means the sentence's local fallback.
  */
 export const piecesFor = (job, rewrites) => {
     // Every node is rendered, also unchanged, so it is never collected again.
     const byNode = new Map(job.nodes.map(n => [n, []]));
     job.parts.forEach(part => {
         const segments = rewrites[part.id];
-        const edits = Array.isArray(segments) ? editsFor(part, segments) : null;
-        const pieces = (edits && projectSentence(job, part, edits)) ?? fallbackPieces(job, part);
+        const pieces = (Array.isArray(segments) ? placed(job, part, segments) : null) ?? fallbackPieces(job, part);
         pieces.forEach((list, node) => byNode.set(node, [...(byNode.get(node) ?? []), ...list]));
     });
     return byNode;

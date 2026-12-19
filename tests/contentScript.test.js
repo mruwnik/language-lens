@@ -253,6 +253,22 @@ test('English stays until the answer comes, however long it takes', async () => 
     expect(visible(document.querySelector('p'))).toBe('I 食べる.');
 });
 
+test('a node that changed while pending stays as it is; the rest of its block is asked for again', async () => {
+    let answer;
+    const real = (port, { sentences, vocab }) => {
+        port.deliver({ type: 'PARTIAL_RESULT', rewrites: Object.fromEntries(sentences.map(s => [s.id, rewriteAll(s, vocab)])) });
+        port.deliver({ type: 'TRANSLATION_COMPLETE' });
+    };
+    reply = (port, payload) => { answer = () => real(port, payload); };
+    document.body.innerHTML = '<p>I eat <span>5</span> fish.</p>';
+    await start();
+    document.querySelector('span').firstChild.data = '6';
+    reply = real;
+    answer();
+    await settle();
+    expect(visible(document.querySelector('p'))).toBe('I 食べる 6 魚.');
+});
+
 test('text added to a block while its answer is pending is asked for once that answer is in', async () => {
     let answer;
     const real = (port, { sentences, vocab }) => {

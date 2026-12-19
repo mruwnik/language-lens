@@ -591,6 +591,17 @@ describe('sentences across inline markup', () => {
         expect(visibleText(document.querySelector('p')).replace(/\s+/g, ' ')).toBe('She 食べない meat.');
     });
 
+    test('a sentence in one node renders as the rewrite says, also reordered with grammar after English', () => {
+        const { sentences, jobs } = plan('<p>Today I eat fish.</p>', ['eat']);
+        renderJob(jobs[0], { [sentences[0].id]: [{ t: 'Today I' }, { g: 'は' }, { t: ' fish ' }, { g: 'を' }, { w: 'eat', item: 'eat', native: '食べる', reading: 'たべる', c: 0 }, { t: '.' }] }, ctx({ words: lib }));
+        expect(visibleText(document.querySelector('p'))).toBe('Today Iは fish を食べる.');
+    });
+
+    test('footnote markers are left out of the sentence without ending it', () => {
+        const { sentences } = plan('<p>Cats eat.<sup><a>[1]</a></sup> We eat <sup>2</sup>fish.</p>', ['eat']);
+        expect(sentences.map(s => s.text)).toEqual(['Cats eat.', 'We eat fish.']);
+    });
+
     test('a word split by markup stays English', () => {
         expect(plan('<p>The <b>c</b>at sat.</p>').sentences).toEqual([]);
     });

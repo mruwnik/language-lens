@@ -27,6 +27,8 @@ const REPLACED = new Set(['BR', 'IMG', 'SVG', 'VIDEO', 'AUDIO', 'IFRAME', 'CANVA
 const inFlow = el => ['inline', '', 'contents'].includes(getComputedStyle(el).display) && !REPLACED.has(el.tagName.toUpperCase());
 // Inline code is read as part of its sentence, but never changed.
 const OPAQUE = new Set(['CODE', 'KBD', 'SAMP']);
+// Footnote markers and exponents: noise in a sentence, and different on every page.
+const ASIDE = new Set(['SUP', 'SUB']);
 
 /**
  * The element's unprocessed inline text, as runs: text nodes (and strings, for inline code)
@@ -43,6 +45,7 @@ const ownRuns = el => {
             if (processed.has(n)) end();
             else runs.at(-1).push(n);
         } else if (isElement(n)) {
+            if (ASIDE.has(n.tagName)) return;
             if (OPAQUE.has(n.tagName) && inFlow(n)) runs.at(-1).push(n.textContent);
             else if (skipElement(n) || !inFlow(n) || getComputedStyle(n).visibility === 'hidden') end();
             else walk(n);
