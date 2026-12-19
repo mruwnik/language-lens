@@ -3,6 +3,7 @@ import { collectTextNodes, renderNode, restoreOriginals, resetProcessed } from '
 import { planNodes, piecesFor } from '../src/content/pipeline.js';
 import { createSeenTracker } from '../src/content/seen.js';
 import { buildMatcher } from '../src/lib/textProcessing.js';
+import { japaneseDictionary } from '../src/lib/defaultDictionaries.js';
 
 const words = {
     eat: { native: '食べる', ruby: 'たべる' },
@@ -25,22 +26,70 @@ const visibleText = el => {
     return clone.textContent;
 };
 
-const setup = html => {
+const setup = (html, rank = () => 0) => {
     document.body.innerHTML = html;
     resetProcessed();
     const nodes = collectTextNodes(document.body);
-    return planNodes(nodes, buildMatcher(Object.keys(words)));
+    return planNodes(nodes, buildMatcher(Object.keys(words)), rank);
 };
 
-describe('local replacement', () => {
-    test('replaces every sentence in a multi-sentence node and keeps the rest', () => {
-        const { jobs, sentences } = setup('<p>Cats eat. I eat fish! Bye</p>');
-        expect(sentences.map(s => s.text)).toEqual(['Cats eat.', 'I eat fish!']);
-        const c = ctx();
-        renderNode(jobs[0].node, piecesFor(jobs[0], {}), c);
-        expect(visibleText(document.querySelector('p'))).toBe('猫 食べる. I 食べる fish! Bye');
-        expect(c.onWord).toHaveBeenCalledTimes(3);
-        expect(c.onWord.mock.calls.map(([, key]) => key)).toEqual(['cat', 'eat', 'eat']);
+describe('local fallback', () => {
+    // From a real newsletter where the old fallback replaced nearly every match.
+    const NEWSLETTER = [
+        "I don't know how we get there.",
+        'Watch out for the hype.',
+        'This could work, but it looks like a trap.',
+        'We have no other choice.',
+        'That makes sense to me.',
+        "I've seen this before.",
+        'They will see the new book at school today.',
+    ].join(' ');
+    const dictionary = {
+        ...japaneseDictionary.words,
+        know: { native: '知る', ruby: 'しる' },
+        watch: { native: '時計', ruby: 'とけい' },
+        like: { native: '好き', ruby: 'すき' },
+        make: { native: '作る', ruby: 'つくる' },
+        look: { native: '見る', ruby: 'みる' },
+        hype: { native: '誇大', ruby: 'こだい' },
+        trap: { native: '罠', ruby: 'わな' },
+        choice: { native: '選択', ruby: 'せんたく' },
+    };
+    const AMBIGUOUS = `I you he she it we they no not can will would could like work watch make long short well
+        right mean kind set run get go come see look take have do be what how why who where when one`.split(/\s+/);
+
+    const fallbackRender = (text, rank) => {
+        document.body.innerHTML = `<p>${text}</p>`;
+        resetProcessed();
+        const { jobs } = planNodes(collectTextNodes(document.body), buildMatcher(Object.keys(dictionary)), rank);
+        const c = ctx({ words: dictionary });
+        jobs.forEach(job => renderNode(job.node, piecesFor(job, {}), c));
+        return c.onWord.mock.calls.map(([, key]) => key);
+    };
+
+    test('leaves pronouns and ambiguous words alone and replaces sparingly', () => {
+        const replaced = fallbackRender(NEWSLETTER, () => 0);
+        replaced.forEach(key => expect(AMBIGUOUS).not.toContain(key));
+        expect(replaced.length).toBeLessThanOrEqual(3);
+        const p = visibleText(document.querySelector('p'));
+        expect(p).toContain("I don't know how we get there.");
+        expect(p).toContain('This could work, but it looks like');
+    });
+
+    test('is the same on every render and prefers the least-seen word', () => {
+        const first = fallbackRender(NEWSLETTER, () => 0);
+        expect(fallbackRender(NEWSLETTER, () => 0)).toEqual(first);
+        const sentence = 'The hype is a trap.';
+        // Find a variant of the sentence that gets a replacement, then flip which word is preferred.
+        const text = [0, 1, 2, 3, 4, 5].map(i => `${sentence.slice(0, -1)} ${'!'.repeat(i)}`)
+            .find(t => fallbackRender(t, () => 0).length);
+        expect(fallbackRender(text, key => ({ hype: 1, trap: 0 })[key])).toEqual(['trap']);
+        expect(fallbackRender(text, key => ({ hype: 0, trap: 1 })[key])).toEqual(['hype']);
+    });
+
+    test('words that are not eligible are never candidates', () => {
+        const { sentences } = setup('<p>Cats eat.</p>', key => (key === 'cat' ? 0 : undefined));
+        expect(sentences[0].candidates.map(c => c.key)).toEqual(['cat']);
     });
 
     test('identical sentences in different nodes are sent once', () => {
@@ -50,14 +99,29 @@ describe('local replacement', () => {
     });
 
     test('renders ruby with DOM elements and the tooltip shows the original', () => {
-        const { jobs } = setup('<p>We eat.</p>');
-        renderNode(jobs[0].node, piecesFor(jobs[0], {}), ctx());
+        document.body.innerHTML = '<p>We eat.</p>';
+        const node = document.querySelector('p').firstChild;
+        renderNode(node, [{ start: 3, end: 6, word: { key: 'eat', surface: 'eat' } }], ctx());
         const word = document.querySelector('.language-lens-word');
         expect(word.querySelector(':scope > ruby').textContent).toBe('食べるたべる');
         expect(word.querySelector(':scope > ruby > rt').textContent).toBe('たべる');
         expect(word.querySelector('.language-lens-tooltip-original').textContent).toBe('eat');
     });
 });
+
+describe('density', () => {
+    test('at most 2 candidates per sentence and 4 per node, least-seen first, in text order', () => {
+        const rank = key => ({ cat: 0, you: 1, eat: 2 })[key];
+        const { sentences, jobs } = setup('<p>You eat cats. You eat cats. You eat cats.</p><p>Cats eat you.</p>', rank);
+        const [first, second] = jobs;
+        expect(first.parts).toHaveLength(2);
+        first.parts.forEach(part => expect(part.candidates.map(c => c.key)).toEqual(['you', 'cat']));
+        expect(second.parts[0].candidates.map(c => c.key)).toEqual(['cat', 'you']);
+        // Only the selected candidates are offered to the LLM.
+        sentences.forEach(s => expect(s.candidates.length).toBeLessThanOrEqual(2));
+    });
+});
+
 
 describe('LLM rewrites', () => {
     test('render t, w and g segments; w uses the inflected form', () => {
@@ -75,6 +139,7 @@ describe('LLM rewrites', () => {
 
     test('null rewrite falls back to local replacement for that sentence only', () => {
         const { jobs, sentences } = setup('<p>I eat. The cat sat.</p>');
+        jobs[0].parts[0].fallback = sentences[0].candidates[0];
         const rewrites = { [sentences[0].id]: null, [sentences[1].id]: [{ t: 'The cat sat.' }] };
         renderNode(jobs[0].node, piecesFor(jobs[0], rewrites), ctx());
         expect(visibleText(document.querySelector('p'))).toBe('I 食べる. The cat sat.');
@@ -118,9 +183,9 @@ describe('DOM bookkeeping', () => {
     });
 
     test('hover and speak call back with the key', () => {
-        const { jobs } = setup('<p>I eat.</p>');
+        document.body.innerHTML = '<p>I eat.</p>';
         const c = ctx();
-        renderNode(jobs[0].node, piecesFor(jobs[0], {}), c);
+        renderNode(document.querySelector('p').firstChild, [{ start: 2, end: 5, word: { key: 'eat', surface: 'eat' } }], c);
         document.querySelector('.language-lens-word').dispatchEvent(new window.MouseEvent('mouseenter'));
         document.querySelector('.language-lens-speak-icon').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
         expect(c.onHover).toHaveBeenCalledWith('eat');

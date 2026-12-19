@@ -22,6 +22,16 @@ let posted;
 let reply;
 let observed;
 
+const rewriteAll = ({ text, candidates }, vocab) => {
+    const segments = [];
+    let pos = 0;
+    candidates.forEach(c => {
+        segments.push({ t: text.slice(pos, c.start) }, { w: c.key, native: vocab[c.key].native, reading: '' });
+        pos = c.end;
+    });
+    return [...segments, { t: text.slice(pos) }];
+};
+
 const place = (el, top) => {
     el.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 0, right: 100 });
 };
@@ -40,9 +50,9 @@ beforeEach(() => {
     };
     posted = [];
     observed = new Map();
-    // Answers every sentence with "replace locally" unless a test says otherwise.
-    reply = (port, ids) => setTimeout(() => {
-        port.deliver({ type: 'PARTIAL_RESULT', rewrites: Object.fromEntries(ids.map(id => [id, null])) });
+    // Rewrites every candidate it is offered, unless a test says otherwise.
+    reply = (port, sentences, vocab) => setTimeout(() => {
+        port.deliver({ type: 'PARTIAL_RESULT', rewrites: Object.fromEntries(sentences.map(s => [s.id, rewriteAll(s, vocab)])) });
         port.deliver({ type: 'TRANSLATION_COMPLETE' });
     });
     global.IntersectionObserver = class {
@@ -68,7 +78,7 @@ beforeEach(() => {
                     disconnect: () => {},
                     postMessage: msg => {
                         posted.push(msg);
-                        reply(port, msg.payload.sentences.map(s => s.id));
+                        reply(port, msg.payload.sentences, msg.payload.vocab);
                     },
                 };
                 return port;
@@ -96,7 +106,7 @@ const scrollTo = async el => {
     await settle();
 };
 
-test('replaces words end to end, falls back locally, and re-renders on vocabulary changes', async () => {
+test('replaces words end to end and re-renders on vocabulary changes', async () => {
     document.body.innerHTML = '<p>I eat fish. Cats eat too.</p>';
     await start();
 
@@ -153,15 +163,20 @@ test('roots arriving close together share one request', async () => {
 });
 
 test('renders local replacements if the background never answers', async () => {
+    // A sentence that the fallback replaces a word in; which ones do is fixed per text.
+    const { planNodes } = require('../src/content/pipeline.js');
+    const { buildMatcher } = require('../src/lib/textProcessing.js');
+    const text = ['I eat.', 'I eat!', 'We eat.', 'We eat!', 'They eat.', 'They eat!']
+        .find(t => planNodes([document.createTextNode(t)], buildMatcher(['eat']), () => 0).jobs[0].parts[0].fallback);
     jest.useFakeTimers();
     try {
         reply = () => {};
-        document.body.innerHTML = '<p>I eat.</p>';
+        document.body.innerHTML = `<p>${text}</p>`;
         jest.isolateModules(() => require('../src/content/contentScript.js'));
         await jest.advanceTimersByTimeAsync(1000);
-        expect(visible(document.querySelector('p'))).toBe('I eat.');
+        expect(visible(document.querySelector('p'))).toBe(text);
         await jest.advanceTimersByTimeAsync(60000);
-        expect(visible(document.querySelector('p'))).toBe('I 食べる.');
+        expect(visible(document.querySelector('p'))).toBe(text.replace('eat', '食べる'));
     } finally {
         jest.useRealTimers();
     }

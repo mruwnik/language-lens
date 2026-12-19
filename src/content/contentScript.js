@@ -2,7 +2,7 @@ import '../lib/browser.js';
 import { TOOLTIP_STYLES } from './styles.js';
 import { NEAR_VIEWPORT_MARGIN } from '../lib/utils.js';
 import { buildMatcher } from '../lib/textProcessing.js';
-import { loadVocab, onVocabChanged, recordEvents } from '../lib/vocab.js';
+import { loadVocab, onVocabChanged, recordEvents, eligibleKeys } from '../lib/vocab.js';
 import { speakWord } from '../lib/wordDisplay.js';
 import { shouldProcessDomain } from '../lib/settings.js';
 import { collectTextNodes, renderNode, restoreOriginals, resetProcessed } from './dom.js';
@@ -16,6 +16,7 @@ const REPLY_TIMEOUT_MS = 60000;
 
 let vocab = { lang: 'ja', words: {}, settings: {} };
 let matcher = () => [];
+let rank = () => undefined;
 // Bumped on vocabulary changes so in-flight requests don't render stale results.
 let generation = 0;
 
@@ -78,7 +79,7 @@ const requestRewrites = (sentences, onPartial) => new Promise(resolve => {
 
 const rewriteNodes = async nodes => {
     const gen = generation;
-    const { jobs, sentences } = planNodes(nodes, matcher);
+    const { jobs, sentences } = planNodes(nodes, matcher, rank);
     if (!sentences.length) return;
 
     const rewrites = {};
@@ -128,7 +129,10 @@ const queueRoot = root => {
 const reprocessAll = newVocab => {
     generation++;
     vocab = newVocab;
-    matcher = buildMatcher(Object.keys(vocab.words));
+    const eligible = eligibleKeys(vocab);
+    const ranks = new Map(eligible.map((key, i) => [key, i]));
+    rank = key => ranks.get(key);
+    matcher = buildMatcher(eligible);
     clearTimeout(flushTimer);
     flushTimer = null;
     queued = [];

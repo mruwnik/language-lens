@@ -49,6 +49,10 @@ test('loadVocab returns the current language, words and settings', async () => {
     expect(v.settings).toEqual({ showKanji: true });
 });
 
+test('eligible keys are every word, least seen first', async () => {
+    expect(vocab.eligibleKeys(await vocab.loadVocab())).toEqual(['eat', 'I', 'cat']);
+});
+
 test('shown events update counts once per page, keep key casing and untouched words', async () => {
     await vocab.loadVocab();
     vocab.recordEvents('ja', [{ key: 'I', event: 'shown' }, { key: 'cat', event: 'shown' }, { key: 'I', event: 'shown' }]);

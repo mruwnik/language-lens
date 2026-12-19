@@ -1,5 +1,5 @@
-// The one place that reads vocabulary and records learning events. A remote
-// spaced-repetition backend would plug in here, behind the same three functions.
+// The one place that reads vocabulary, decides which words are due and records learning
+// events. A remote spaced-repetition backend would plug in here, behind the same functions.
 import { debounce } from './utils.js';
 import { isKanji } from './textProcessing.js';
 
@@ -23,6 +23,10 @@ export async function loadVocab() {
     currentWords = words;
     return { lang: currentLang, words, settings: data?.settings ?? {} };
 }
+
+/** Keys that may be shown now, most wanted first. Spaced repetition will decide this. */
+export const eligibleKeys = ({ words }) => Object.keys(words)
+    .sort((a, b) => (words[a].viewCount ?? 0) - (words[b].viewCount ?? 0) || (a < b ? -1 : a > b ? 1 : 0));
 
 const displaySignature = data => JSON.stringify([
     data?.settings ?? {},
