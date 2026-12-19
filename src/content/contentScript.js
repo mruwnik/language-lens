@@ -1,7 +1,7 @@
 import '../lib/browser.js';
 import { TOOLTIP_STYLES } from './styles.js';
 import { buildMatcher } from '../lib/textProcessing.js';
-import { loadVocab, onVocabChanged, recordEvents, eligibleKeys, flushEvents } from '../lib/vocab.js';
+import { loadVocab, onVocabChanged, recordEvents, eligibleKeys, flushEvents, isBlocked, markWrongHere } from '../lib/vocab.js';
 import { speakWord } from '../lib/wordDisplay.js';
 import { shouldProcessDomain } from '../lib/settings.js';
 import { textHolders, takeText, releaseText, renderNode, restoreOriginals, resetProcessed, endHover } from './dom.js';
@@ -25,7 +25,7 @@ const renderContext = () => ({
     onWord: el => seen.watch(el),
     onAsk: key => recordEvents(vocab.lang, [{ key, event: 'asked' }]),
     onKnew: key => recordEvents(vocab.lang, [{ key, event: 'good' }]),
-    onWrong: (key, original) => recordEvents(vocab.lang, [{ key, event: 'wrong', note: `wrong word for "${original}"` }]),
+    onWrongHere: (key, sentence, fromLlm) => markWrongHere(vocab.lang, key, sentence, fromLlm),
     onSpeak: (key, text) => speakWord(text, vocab.lang),
 });
 
@@ -186,7 +186,9 @@ const reprocessAll = newVocab => {
     const eligible = eligibleKeys(vocab);
     const ranks = new Map(eligible.map((key, i) => [key, i]));
     rank = key => ranks.get(key);
-    matcher = buildMatcher(eligible);
+    const matchAll = buildMatcher(eligible);
+    // Words marked "wrong here" are never offered for that sentence again.
+    matcher = text => matchAll(text).filter(c => !isBlocked(text, c.key));
     // Disconnecting cancels everything those requests still wanted.
     [...ports].forEach(port => port.disconnect());
     ports.clear();

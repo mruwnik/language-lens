@@ -17,7 +17,7 @@ const ctx = (overrides = {}) => ({
     onWord: jest.fn(),
     onAsk: jest.fn(),
     onKnew: jest.fn(),
-    onWrong: jest.fn(),
+    onWrongHere: jest.fn(),
     onSpeak: jest.fn(),
     ...overrides,
 });
@@ -213,6 +213,20 @@ describe('DOM bookkeeping', () => {
         expect(document.querySelector('p').innerHTML).toBe('I eat fish.');
     });
 
+    test('wrong here on a rewritten sentence restores only that sentence', () => {
+        document.body.innerHTML = '<p>I eat fish. You eat.</p>';
+        const c = ctx();
+        renderNode(document.querySelector('p').firstChild, [
+            { start: 0, end: 11, segments: [{ t: 'I ' }, { w: 'eat', native: '食べる' }, { t: ' fish.' }], candidates: [{ key: 'eat', surface: 'eat' }] },
+            { start: 12, end: 20, segments: [{ t: 'You ' }, { w: 'eat', native: '食べる' }, { t: '.' }], candidates: [{ key: 'eat', surface: 'eat' }] },
+        ], c);
+        document.querySelector('.language-lens-wrong').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        expect(visibleText(document.querySelector('p'))).toBe('I eat fish. You 食べる.');
+        expect(c.onWrongHere).toHaveBeenCalledWith('eat', 'I eat fish.', true);
+        restoreOriginals(document.body);
+        expect(document.querySelector('p').innerHTML).toBe('I eat fish. You eat.');
+    });
+
     describe('hovering', () => {
         let c;
         let word;
@@ -252,12 +266,20 @@ describe('DOM bookkeeping', () => {
             expect(word.querySelector('.language-lens-knew').disabled).toBe(true);
         });
 
-        test('wrong word reports the English it replaced', () => {
+        test('the answers are one compact row under the word', () => {
+            const answers = [...word.querySelectorAll('.language-lens-answer')].map(b => b.textContent);
+            expect(answers).toEqual(['✓ knew it', '✗ wrong here']);
+            expect(word.querySelector('.language-lens-translation-item .language-lens-speak-icon')).not.toBeNull();
+        });
+
+        test('wrong here puts the sentence back in English and reports it, without asking', () => {
             enter();
             jest.advanceTimersByTime(1000);
             click('.language-lens-wrong');
             leave();
-            expect(c.onWrong).toHaveBeenCalledWith('eat', 'eat');
+            expect(document.querySelector('p').textContent).toBe('I eat.');
+            expect(document.querySelector('.language-lens-word')).toBeNull();
+            expect(c.onWrongHere).toHaveBeenCalledWith('eat', 'I eat.', false);
             expect(c.onAsk).not.toHaveBeenCalled();
         });
 

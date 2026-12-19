@@ -397,6 +397,26 @@ describe('DOM Functions', () => {
             expect(wordItem.querySelector('.speak-btn')).toBeTruthy();
         });
 
+        test('retired words stay listed, greyed, and the row control retires or restores the item', async () => {
+            useStore({ ja: { words: { cat: { native: '猫' }, dog: { native: '犬' } }, settings: {} } });
+            renderWords('ja', await loadLanguageData('ja'));
+            const row = key => [...wordList.children].find(r => r.firstChild.textContent === key);
+            expect(row('cat').querySelector('.retire-btn').textContent).toBe('retire');
+
+            row('cat').querySelector('.retire-btn').click();
+            await new Promise(resolve => setTimeout(resolve, 0));
+            expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: 'UPDATE_VOCAB', lang: 'ja', update: { retire: { 猫: true } } });
+            expect(store.ja.items['猫'].retired).toBe(true);
+            expect(row('cat').classList.contains('retired')).toBe(true);
+            expect(row('cat').querySelector('.retire-btn').textContent).toBe('restore');
+            expect(row('dog').classList.contains('retired')).toBe(false);
+
+            row('cat').querySelector('.retire-btn').click();
+            await new Promise(resolve => setTimeout(resolve, 0));
+            expect(store.ja.items['猫'].retired).toBe(false);
+            expect(store['outbox:ja'].map(e => [e.event, e.source])).toEqual([['retire', 'lens-edit'], ['restore', 'lens-edit']]);
+        });
+
         test('renders furigana as ruby elements', () => {
             mockWordDisplay.getDisplayParts.mockImplementation(d => ({ base: d.native, reading: d.ruby }));
             renderWords('ja', kanjiData);

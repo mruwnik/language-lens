@@ -9,6 +9,9 @@ export const RUBY_UNTIL_DAYS = 21;
 
 export const front = id => id.split('#')[0];
 
+/** Marks a sentence where an item's word was wrong ("wrong here"). */
+export const blockKey = (item, sentence) => `${item}\u0000${sentence}`;
+
 // Keys and fronts are user text, "__proto__" included.
 export const put = (obj, key, value) => Object.defineProperty(obj, key, {
     value, enumerable: true, writable: true, configurable: true,
@@ -72,12 +75,16 @@ export const setKanjiOverride = (item, useKanji) => {
     else item.useKanji = useKanji;
 };
 
-/** English key -> what pages display: {native, ruby, useKanji, item, ...schedule}. */
-export const wordsView = data => {
+/**
+ * English key -> what pages display: {native, ruby, useKanji, item, ...schedule}. Retired
+ * items are left out unless `withRetired` (the popup lists them, to restore).
+ */
+export const wordsView = (data, { withRetired = false } = {}) => {
     const words = {};
     Object.entries(data?.items ?? {}).forEach(([id, item]) => {
-        if (item.retired) return;
+        if (item.retired && !withRetired) return;
         const word = {
+            ...(withRetired ? { retired: Boolean(item.retired) } : {}),
             native: front(id),
             ...(item.reading ? { ruby: item.reading } : {}),
             useKanji: showKanji(item),
@@ -105,6 +112,7 @@ const urgency = (word, now) => {
 };
 
 const needier = (a, b, now = Date.now()) => {
+    if (Boolean(a.retired) !== Boolean(b.retired)) return a.retired ? 1 : -1;
     const [ga, ra] = urgency(a, now);
     const [gb, rb] = urgency(b, now);
     return ga - gb || ra - rb;

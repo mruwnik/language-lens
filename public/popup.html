@@ -26,7 +26,7 @@
     }
     .word-item {
       display: grid;
-      grid-template-columns: minmax(80px, 1fr) minmax(120px, 1.5fr) auto auto auto;
+      grid-template-columns: minmax(80px, 1fr) minmax(120px, 1.5fr) auto auto auto auto;
       gap: 12px;
       padding: 12px;
       border-bottom: 1px solid #eee;
@@ -63,6 +63,14 @@
     button:hover {
       background: #f8f9fa;
       border-color: #ccc;
+    }
+    .word-item.retired > div {
+      color: #aaa;
+    }
+    .retire-btn {
+      font-size: 12px;
+      padding: 4px 8px;
+      color: #666;
     }
     .delete-btn {
       color: #dc3545;

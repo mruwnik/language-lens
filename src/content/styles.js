@@ -91,24 +91,27 @@ export const TOOLTIP_STYLES = `
 }
 .language-lens-answers {
     display: flex;
-    gap: 6px;
-    margin-top: 8px;
+    flex-wrap: nowrap;
+    gap: 10px;
+    margin-top: 4px;
 }
 .language-lens-answer {
-    font: inherit;
-    font-size: 12px;
-    padding: 2px 8px;
-    border: 1px solid #ccc;
-    border-radius: 3px;
-    background: #f7f7f7;
-    color: #333;
+    all: unset;
+    font: 11px/1.4 system-ui, sans-serif;
+    white-space: nowrap;
+    padding: 0 2px;
+    color: #666;
     cursor: pointer;
 }
 .language-lens-answer:hover:not(:disabled) {
-    background: #e8f0fe;
+    color: #007bff;
+    text-decoration: underline;
+}
+.language-lens-answer:focus-visible {
+    outline: 1px solid #007bff;
 }
 .language-lens-answer:disabled {
-    opacity: 0.5;
+    opacity: 0.4;
     cursor: default;
 }
 `;

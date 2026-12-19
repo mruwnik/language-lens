@@ -2,6 +2,7 @@
 // output are untrusted.
 import { SPEAKER_ICON_PATH } from './styles.js';
 import { getDisplayParts } from '../lib/wordDisplay.js';
+import { splitSentences } from '../lib/textProcessing.js';
 
 const CONTAINER = 'language-lens-container';
 const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'INPUT', 'SELECT', 'OPTION', 'CODE', 'PRE', 'KBD', 'SAMP']);
@@ -120,7 +121,7 @@ const answerButton = (className, label, title, onClick) => {
     return button;
 };
 
-const tooltip = (original, entry, spoken, key, ctx) => {
+const tooltip = (original, entry, spoken, key, sentence, ctx) => {
     const tip = el('span', 'language-lens-tooltip');
     tip.appendChild(el('span', 'language-lens-tooltip-original', original));
     const item = el('span', 'language-lens-translation-item');
@@ -137,21 +138,27 @@ const tooltip = (original, entry, spoken, key, ctx) => {
     item.appendChild(speak);
     tip.appendChild(item);
     const answers = el('span', 'language-lens-answers');
-    answers.appendChild(answerButton('language-lens-knew', 'knew it', 'I knew this word', () => ctx.onKnew(key)));
-    answers.appendChild(answerButton('language-lens-wrong', 'wrong word', 'This is the wrong word here', () => ctx.onWrong(key, original)));
+    answers.appendChild(answerButton('language-lens-knew', '✓ knew it', 'I knew this word', () => ctx.onKnew(key)));
+    answers.appendChild(answerButton('language-lens-wrong', '✗ wrong here', 'The word doesn\'t fit this sentence: show it in English', () => {
+        sentence.revert();
+        ctx.onWrongHere(key, sentence.text, sentence.fromLlm);
+    }));
     tip.appendChild(answers);
     return tip;
 };
 
-/** `form` is the LLM's inflected {native, reading}; display rules still come from the entry. */
-const wordElement = (key, original, form, ctx) => {
+/**
+ * `form` is the LLM's inflected {native, reading}; display rules still come from the entry.
+ * `sentence`: {text, fromLlm, revert()}, the English sentence the word sits in.
+ */
+const wordElement = (key, original, form, sentence, ctx) => {
     const entry = ctx.words[key];
     const reading = form.reading && form.reading !== form.native && entry.ruby ? form.reading : undefined;
     const shown = { ...entry, native: form.native, ruby: reading };
     const span = el('span', 'language-lens-word');
     span.dataset.key = key;
     span.appendChild(displayElement(getDisplayParts(shown, ctx.settings)));
-    span.appendChild(tooltip(original, entry, form.native, key, ctx));
+    span.appendChild(tooltip(original, entry, form.native, key, sentence, ctx));
     span.addEventListener('mouseenter', () => {
         endHover();
         hovering = { key, el: span, since: Date.now(), answered: false, ctx };
@@ -163,25 +170,47 @@ const wordElement = (key, original, form, ctx) => {
     return span;
 };
 
-const appendSegments = (container, piece, ctx) => {
+// A rewritten sentence is wrapped, so "wrong here" can put just it back.
+const sentenceElement = (piece, english, ctx) => {
+    const wrapper = el('span', 'language-lens-sentence');
+    const sentence = {
+        text: english,
+        fromLlm: true,
+        revert: () => wrapper.replaceWith(document.createTextNode(english)),
+    };
     const unused = [...piece.candidates];
     piece.segments.forEach(seg => {
         if (seg.t !== undefined) {
-            container.appendChild(document.createTextNode(seg.t));
+            wrapper.appendChild(document.createTextNode(seg.t));
         } else if (seg.g !== undefined) {
-            container.appendChild(el('span', 'language-lens-grammar', seg.g));
+            wrapper.appendChild(el('span', 'language-lens-grammar', seg.g));
         } else if (ctx.words[seg.w]) {
             const idx = unused.findIndex(c => c.key === seg.w);
             const original = idx >= 0 ? unused.splice(idx, 1)[0].surface : seg.w;
-            container.appendChild(wordElement(seg.w, original, seg, ctx));
+            wrapper.appendChild(wordElement(seg.w, original, seg, sentence, ctx));
         }
     });
+    return wrapper;
+};
+
+// A locally replaced word: "wrong here" puts back the word; the sentence is what gets marked.
+const fallbackElement = (piece, text, ctx) => {
+    const { key, surface } = piece.word;
+    const entry = ctx.words[key];
+    const around = splitSentences(text).find(s => s.start <= piece.start && piece.end <= s.end);
+    const sentence = {
+        text: around?.text ?? surface,
+        fromLlm: false,
+        revert: () => span.replaceWith(document.createTextNode(surface)),
+    };
+    const span = wordElement(key, surface, { native: entry.native, reading: entry.ruby }, sentence, ctx);
+    return span;
 };
 
 /**
  * Replaces a text node with a container holding the original text and replacement pieces
  * ({start, end, segments, candidates} or {start, end, word: {key, surface}}).
- * ctx: {words, settings, onWord(el, key), onAsk(key), onKnew(key), onWrong(key, original), onSpeak(key, text)}
+ * ctx: {words, settings, onWord(el, key), onAsk(key), onKnew(key), onWrongHere(key, sentence, fromLlm), onSpeak(key, text)}
  */
 export const renderNode = (node, pieces, ctx) => {
     const text = node.nodeValue;
@@ -191,10 +220,9 @@ export const renderNode = (node, pieces, ctx) => {
         if (piece.start < pos) return;
         container.appendChild(document.createTextNode(text.slice(pos, piece.start)));
         if (piece.segments) {
-            appendSegments(container, piece, ctx);
+            container.appendChild(sentenceElement(piece, text.slice(piece.start, piece.end), ctx));
         } else if (ctx.words[piece.word.key]) {
-            const entry = ctx.words[piece.word.key];
-            container.appendChild(wordElement(piece.word.key, piece.word.surface, { native: entry.native, reading: entry.ruby }, ctx));
+            container.appendChild(fallbackElement(piece, text, ctx));
         } else {
             container.appendChild(document.createTextNode(text.slice(piece.start, piece.end)));
         }

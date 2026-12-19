@@ -7,7 +7,7 @@
 // synced, otherwise empty, so standalone the outbox is the item's whole history.
 import { withDefaults } from '../lib/languageData.js';
 import { fold, localDay, isoLocal } from '../lib/fsrs.js';
-import { front, newItem, put, setKanjiOverride, wordsView } from '../lib/items.js';
+import { blockKey, front, newItem, put, setKanjiOverride, wordsView } from '../lib/items.js';
 
 export const outboxKey = lang => `outbox:${lang}`;
 // Standalone, the outbox only grows (one key, rewritten on every flush); past this, its oldest
@@ -120,15 +120,21 @@ const addKey = (data, outbox, key, word) => {
     return id;
 };
 
-const withView = ({ data }) => data && { ...data, words: wordsView(data) };
+const withView = ({ data }) => data && { ...data, words: wordsView(data, { withRetired: true }) };
 
 /**
- * Popup edits, in English keys. `words`: {key: null (remove) | {native, ruby, useKanji}}. A
+ * Popup edits, in English keys. `retire`: {itemId: true | false} retires or restores.
+ * `words`: {key: null (remove) | {native, ruby, useKanji}}. A
  * removed key's item is retired once it has no keys left, keeping its history; adding it back
  * restores it. Existing keys are patched unless `onlyNew`. `settings` are merged in.
  */
-export const updateVocab = (lang, { words = {}, settings = {}, onlyNew = false } = {}) => write(lang, ({ data, outbox }) => {
+export const updateVocab = (lang, { words = {}, settings = {}, onlyNew = false, retire = {} } = {}) => write(lang, ({ data, outbox }) => {
     const touched = new Set();
+    Object.entries(retire).forEach(([id, retired]) => {
+        if (!Object.hasOwn(data.items, id) || Boolean(data.items[id].retired) === Boolean(retired)) return;
+        edit(outbox, { item: id, event: retired ? 'retire' : 'restore' });
+        touched.add(id);
+    });
     Object.entries(words).forEach(([key, word]) => {
         const id = itemWithKey(data.items, key);
         const current = id && data.items[id];
@@ -328,6 +334,30 @@ export const onEventsRecorded = cb => {
     onRecorded = cb;
 };
 
+export const blocksKey = lang => `rewriteBlocks:${lang}`;
+export const BAD_REWRITES_KEY = 'badRewrites';
+export const MAX_BAD_REWRITES = 200;
+
+/**
+ * "Wrong here": the item's word was wrong in this sentence, not wrong as such. The pair is
+ * blocked for good (a fresh rewrite would likely repeat it) and logged for prompt tuning.
+ */
+export const markBadRewrite = (lang, { sentence, item, native, fromLlm }) => serially(async () => {
+    const key = blocksKey(lang);
+    const stored = await browser.storage.local.get([key, BAD_REWRITES_KEY, 'llmProvider', 'llmModel']);
+    const blocks = new Set(stored[key] ?? []);
+    blocks.add(blockKey(item, sentence));
+    const entry = {
+        lang, sentence, item, native,
+        model: fromLlm ? `${stored.llmProvider}/${stored.llmModel}` : 'local',
+        ts: isoLocal(),
+    };
+    await browser.storage.local.set({
+        [key]: [...blocks],
+        [BAD_REWRITES_KEY]: [...(stored[BAD_REWRITES_KEY] ?? []), entry].slice(-MAX_BAD_REWRITES),
+    });
+});
+
 /** Returns undefined for messages that are not about vocabulary. */
 export const handleVocabMessage = message => {
     switch (message?.type) {
@@ -338,6 +368,8 @@ export const handleVocabMessage = message => {
                 onRecorded(message.lang, queued);
                 return {};
             });
+        case 'MARK_BAD_REWRITE':
+            return markBadRewrite(message.lang, message).then(() => ({}));
         case 'UPDATE_VOCAB':
             return updateVocab(message.lang, message.update).then(data => ({ data }));
         default:

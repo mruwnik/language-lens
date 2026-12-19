@@ -120,6 +120,24 @@ test('replaces words end to end and re-renders on vocabulary changes', async () 
     expect(visible(p)).toBe('I 食べる. 猫 食べる too.');
 });
 
+test('wrong here shows the sentence in English, records it, and that word is never offered for it again', async () => {
+    document.body.innerHTML = '<p>I eat fish.</p>';
+    await start();
+    const p = document.querySelector('p');
+    expect(visible(p)).toBe('I 食べる 魚.');
+    p.querySelector('.language-lens-wrong').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    expect(visible(p)).toBe('I eat fish.');
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith({
+        type: 'MARK_BAD_REWRITE', lang: 'ja', sentence: 'I eat fish.', item: '食べる', native: '食べる', fromLlm: true,
+    });
+    expect(browser.runtime.sendMessage.mock.calls.flat().some(m => m.type === 'RECORD_EVENTS')).toBe(false);
+
+    await changeVocab({ cat: { native: '猫' } });
+    const last = requests().at(-1).payload.sentences.find(x => x.text === 'I eat fish.');
+    expect(last.candidates.map(c => c.key)).toEqual(['fish']);
+    expect(visible(p)).toBe('I eat 魚.');
+});
+
 test('English stays until the answer comes, however long it takes', async () => {
     let answer;
     reply = (port, payload) => { answer = () => reply.real(port, payload); };

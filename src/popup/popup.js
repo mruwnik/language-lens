@@ -71,7 +71,7 @@ export const clearInputs = (...inputs) =>
 
 export const loadLanguageData = async (lang) => {
   const data = withDefaults(lang, (await browser.storage.local.get(lang))[lang]);
-  return { ...data, words: wordsView(data) };
+  return { ...data, words: wordsView(data, { withRetired: true }) };
 };
 
 // Tabs bump view counts while the popup is open, so edits are sent as changes for the
@@ -107,6 +107,7 @@ const updateHeader = (lang, data) => {
     el("div", { textContent: "English" }),
     reading,
     el("div", { textContent: isJapanese ? "Use Kanji" : "" }),
+    el("div"),
     el("div"),
     el("div"),
   );
@@ -166,11 +167,21 @@ const wordRow = (lang, key, data, settings) => {
       })
     : el("div");
   const deleteBtn = el("button", { className: "delete-btn", textContent: "×" });
+  // Retiring keeps the item and its history (and syncs); restoring brings it back.
+  const retireBtn = el("button", {
+    className: "retire-btn",
+    title: data.retired ? "Show this word on pages again" : "Stop showing this word on pages",
+    textContent: data.retired ? "restore" : "retire",
+  });
   const speakBtn = el("button", { className: "speak-btn", textContent: "🔊" });
 
   kanjiToggle.addEventListener("click", async () => {
     await updateVocab(lang, { words: { [key]: { ...data, useKanji: !data.useKanji } } });
     refreshWords(lang);
+  });
+
+  retireBtn.addEventListener("click", async () => {
+    renderWords(lang, await updateVocab(lang, { retire: { [data.item]: !data.retired } }));
   });
 
   deleteBtn.addEventListener("click", async () => {
@@ -181,10 +192,11 @@ const wordRow = (lang, key, data, settings) => {
   speakBtn.addEventListener("click", () =>
     speakWord(data.native || data.ruby, settings.voice));
 
-  return el("div", { className: "word-item" },
+  return el("div", { className: `word-item${data.retired ? " retired" : ""}` },
     el("div", { title: key, textContent: key }),
     el("div", { title: formatTooltip(data, lang) }, displayNode(data, settings)),
     kanjiToggle,
+    retireBtn,
     deleteBtn,
     speakBtn,
   );
@@ -685,8 +697,11 @@ async function importWords(file, fallbackLang, knownLangs) {
 async function exportWords(lang) {
   try {
     // `words` is what import reads; `items` keeps schedules and history fields.
-    const { words, items, settings } = await loadLanguageData(lang);
-    const exportData = { language: lang, words, items, settings, exportDate: new Date().toISOString() };
+    const { words: listed, items, settings } = await loadLanguageData(lang);
+    // Import reads `words`, and must not bring retired words back.
+    const words = Object.fromEntries(Object.entries(listed).filter(([, w]) => !w.retired));
+    const { badRewrites = [] } = await browser.storage.local.get("badRewrites");
+    const exportData = { language: lang, words, items, settings, badRewrites, exportDate: new Date().toISOString() };
     const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = el("a", { href: url, download: `language-lens-words-${lang}-${getDateKey()}.json` });

@@ -4,7 +4,7 @@
 import { debounce } from './utils.js';
 import { isKanji } from './textProcessing.js';
 import { isoLocal } from './fsrs.js';
-import { migrate, wordsView } from './items.js';
+import { blockKey, migrate, wordsView } from './items.js';
 
 export { eligibleKeys } from './items.js';
 
@@ -13,17 +13,23 @@ const DISPLAY_FIELDS = ['native', 'ruby', 'useKanji'];
 
 let currentLang = 'ja';
 let currentWords = {};
+let blocked = new Set();
+const blocksKey = lang => `rewriteBlocks:${lang}`;
 const shownThisPage = new Set();
 const askedThisPage = new Set();
 const kanjiSeenThisPage = new Set();
 const unsavedShown = new Map(); // lang -> Map(key -> {key, kanji})
-const unsavedEvents = new Map(); // lang -> [{item, event, ts, note?}]
+const unsavedEvents = new Map(); // lang -> [{item, event, ts}]
 
 /** @returns {Promise<{lang: string, words: Object<string, object>, settings: object}>} */
 export async function loadVocab() {
     const { lastLanguage } = await browser.storage.local.get(['lastLanguage']);
+    const previousLang = currentLang;
     currentLang = lastLanguage ?? 'ja';
-    const { [currentLang]: stored } = await browser.storage.local.get([currentLang]);
+    const { [currentLang]: stored, [blocksKey(currentLang)]: blocks = [] } =
+        await browser.storage.local.get([currentLang, blocksKey(currentLang)]);
+    // Blocks marked here may not have reached storage yet.
+    blocked = new Set([...blocks, ...(currentLang === previousLang ? blocked : [])]);
     const data = migrate(stored);
     currentWords = wordsView(data);
     return { lang: currentLang, words: currentWords, settings: data?.settings ?? {} };
@@ -43,6 +49,9 @@ const displaySignature = stored => {
 export function onVocabChanged(cb) {
     browser.storage.onChanged.addListener(async (changes, area) => {
         if (area !== 'local') return;
+        // Only future rewrites use them, so nothing is re-rendered.
+        const blocks = changes[blocksKey(currentLang)];
+        if (blocks) blocked = new Set(blocks.newValue ?? []);
         const langChanged = changes.lastLanguage
             && (changes.lastLanguage.newValue ?? 'ja') !== currentLang;
         const vocabChange = changes[currentLang];
@@ -80,22 +89,22 @@ const queueShown = (lang, key) => {
     unsavedShown.get(lang).set(key, { key, kanji });
 };
 
-const queueEvent = (lang, key, event, note) => {
+const queueEvent = (lang, key, event) => {
     if (!unsavedEvents.has(lang)) unsavedEvents.set(lang, []);
-    unsavedEvents.get(lang).push({ item: currentWords[key].item, event, ts: isoLocal(), ...(note ? { note } : {}) });
+    unsavedEvents.get(lang).push({ item: currentWords[key].item, event, ts: isoLocal() });
 };
 
 /**
  * @param {string} lang
- * @param {{key: string, event: 'shown' | 'asked' | 'good' | 'wrong', note?: string}[]} events
+ * @param {{key: string, event: 'shown' | 'asked' | 'good'}[]} events
  *   shown: seen for a second; counts views and, unless the word was asked about on this page,
  *     is a weak pass (`recognized`). A later `asked` the same day overrides it in the fold.
- *   asked: hovered long enough to read the tooltip. good: "knew it". wrong: "wrong word".
+ *   asked: hovered long enough to read the tooltip. good: "knew it".
  */
 export function recordEvents(lang, events) {
     let queued = false;
     let urgent = false;
-    events.forEach(({ key, event, note }) => {
+    events.forEach(({ key, event }) => {
         if (lang !== currentLang || !Object.hasOwn(currentWords, key)) return;
         const id = `${lang}:${key}`;
         if (event === 'shown') {
@@ -110,9 +119,6 @@ export function recordEvents(lang, events) {
         } else if (event === 'good') {
             queueEvent(lang, key, 'good');
             urgent = true;
-        } else if (event === 'wrong') {
-            queueEvent(lang, key, 'retire', note);
-            urgent = true;
         } else {
             return;
         }
@@ -120,4 +126,17 @@ export function recordEvents(lang, events) {
     });
     if (urgent) flushEvents();
     else if (queued) scheduleFlush();
+}
+
+/** Whether the item behind `key` was marked wrong in this sentence. */
+export const isBlocked = (sentence, key) =>
+    Object.hasOwn(currentWords, key) && blocked.has(blockKey(currentWords[key].item, sentence));
+
+/** "Wrong here": never use this word in this sentence again. Not a learning event. */
+export function markWrongHere(lang, key, sentence, fromLlm) {
+    if (lang !== currentLang || !Object.hasOwn(currentWords, key)) return Promise.resolve();
+    const { item, native } = currentWords[key];
+    blocked.add(blockKey(item, sentence));
+    return browser.runtime.sendMessage({ type: 'MARK_BAD_REWRITE', lang, sentence, item, native, fromLlm })
+        .catch(err => console.error('Failed to save a bad rewrite:', err));
 }

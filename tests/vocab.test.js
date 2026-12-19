@@ -113,25 +113,52 @@ test('the kanji toggle is stored only while it differs from what stability gives
 });
 
 test('a key also on a retired item edits the active one', async () => {
-    await vocab.loadVocab();
-    vocab.recordEvents('ja', [{ key: 'cat', event: 'wrong', note: 'x' }]);
-    await vocab.flushEvents();
+    await vocabStore.updateVocab('ja', { retire: { 猫: true } });
     await vocabStore.updateVocab('ja', { words: { cat: { native: 'ネコ' } } });
     await vocabStore.recordShown('ja', [{ key: 'cat', kanji: [] }]);
     expect(storage.ja.items['ネコ']).toMatchObject({ keys: ['cat'], viewCount: 1 });
     expect(storage.ja.items['猫'].viewCount).toBe(35);
 });
 
-test('knew it is sent at once; wrong word retires the item with a note', async () => {
+test('knew it is sent at once', async () => {
     await vocab.loadVocab();
     vocab.recordEvents('ja', [{ key: 'cat', event: 'good' }]);
-    vocab.recordEvents('ja', [{ key: 'eat', event: 'wrong', note: 'wrong word: "eats"' }]);
     await tick(); await tick(); await tick(); await tick(); await tick();
-    await vocab.flushEvents();
     expect(storage.ja.items['猫']).toMatchObject({ confirmed: true, stability: 2.3065 });
-    expect(storage.ja.items['食べる']).toMatchObject({ retired: true, note: 'wrong word: "eats"' });
-    expect(outbox().find(e => e.event === 'retire')).toMatchObject({ item: '食べる', note: 'wrong word: "eats"' });
-    expect(Object.keys((await vocab.loadVocab()).words)).toEqual(['I', 'cat']);
+});
+
+describe('wrong here', () => {
+    const sentence = 'It was the last time I ate there.';
+
+    test('blocks that word in that sentence at once and for good, with no learning event', async () => {
+        storage.llmProvider = 'anthropic';
+        storage.llmModel = 'claude-haiku-5-5';
+        const v = await vocab.loadVocab();
+        await vocab.markWrongHere('ja', 'eat', sentence, true);
+        expect(vocab.isBlocked(sentence, 'eat')).toBe(true);
+        expect(vocab.isBlocked(sentence, 'cat')).toBe(false);
+        expect(vocab.isBlocked('Cats eat.', 'eat')).toBe(false);
+        expect(outbox()).toEqual([]);
+        expect(storage.ja.words.eat).toBeDefined(); // vocabulary untouched
+        expect(storage.badRewrites).toEqual([{
+            lang: 'ja', sentence, item: '食べる', native: '食べる', model: 'anthropic/claude-haiku-5-5', ts: expect.any(String),
+        }]);
+
+        jest.resetModules();
+        vocab = require('../src/lib/vocab.js');
+        await vocab.loadVocab();
+        expect(vocab.isBlocked(sentence, 'eat')).toBe(true);
+        expect(v.words.eat).toBeDefined();
+    });
+
+    test('a local replacement is logged as such; the log keeps the newest entries', async () => {
+        storage.badRewrites = Array.from({ length: vocabStore.MAX_BAD_REWRITES }, (_, i) => ({ sentence: `s${i}` }));
+        await vocab.loadVocab();
+        await vocab.markWrongHere('ja', 'cat', 'A cat.', false);
+        expect(storage.badRewrites).toHaveLength(vocabStore.MAX_BAD_REWRITES);
+        expect(storage.badRewrites[0].sentence).toBe('s1');
+        expect(storage.badRewrites.at(-1)).toMatchObject({ sentence: 'A cat.', item: '猫', model: 'local' });
+    });
 });
 
 test('concurrent writers from tabs and the popup never lose each other\'s updates', async () => {
@@ -171,6 +198,16 @@ describe('popup updates', () => {
         expect(data.words.cat).toMatchObject({ item: '猫' });
         expect(storage.ja.items['猫']).toMatchObject({ keys: ['cat'], retired: false });
         expect(outbox().map(e => [e.event, e.source])).toEqual([['retire', 'lens-edit'], ['restore', 'lens-edit']]);
+    });
+
+    test('retire and restore are explicit events; retired words stay listed for the popup', async () => {
+        let data = await vocabStore.updateVocab('ja', { retire: { 猫: true } });
+        expect(storage.ja.items['猫'].retired).toBe(true);
+        expect(data.words.cat).toMatchObject({ item: '猫', retired: true });
+        expect(Object.keys((await vocab.loadVocab()).words)).not.toContain('cat');
+        data = await vocabStore.updateVocab('ja', { retire: { 猫: false, nope: true } });
+        expect(data.words.cat.retired).toBe(false);
+        expect(outbox().map(e => [e.item, e.event, e.source])).toEqual([['猫', 'retire', 'lens-edit'], ['猫', 'restore', 'lens-edit']]);
     });
 
     test('the same front with another reading becomes a tagged item', async () => {
