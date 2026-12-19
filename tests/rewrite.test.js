@@ -4,7 +4,7 @@ import {
     rewriteSystemPrompt,
     parseRewrites,
     effectiveGrammarLevel,
-    REWRITE_SCHEMA,
+    rewriteSchema,
     EXAMPLES,
 } from '../src/lib/rewrite.js';
 
@@ -79,7 +79,7 @@ describe('prompt', () => {
     });
 
     test('level 0 forbids grammar segments; unknown levels fall back to 0', () => {
-        expect(rewriteSystemPrompt(0)).toMatch(/Do not use "g" segments/);
+        expect(rewriteSystemPrompt(0)).not.toMatch(/"g"/);
         expect(effectiveGrammarLevel(0)).toBe(0);
         expect(effectiveGrammarLevel(undefined)).toBe(0);
         expect(effectiveGrammarLevel(7)).toBe(0);
@@ -108,9 +108,9 @@ describe('prompt', () => {
         expect(EXAMPLES.some(ex => new Set(ex.segments.filter(seg => seg.w).map(seg => seg.item)).size > 1)).toBe(true);
     });
 
-    test('schema has closed objects for every segment kind', () => {
-        const kinds = REWRITE_SCHEMA.properties.sentences.items.properties.segments.items.anyOf;
-        expect(kinds.map(k => k.required)).toEqual([['t'], ['w', 'item', 'native', 'reading'], ['g']]);
+    test('schema has closed objects for every segment kind, with no grammar ones at level 0', () => {
+        const kinds = rewriteSchema(0).properties.sentences.items.properties.segments.items.anyOf;
+        expect(kinds.map(k => k.required)).toEqual([['t'], ['w', 'item', 'native', 'reading']]);
         expect(Object.keys(kinds[1].properties)).toContain('note');
         kinds.forEach(k => expect(k.additionalProperties).toBe(false));
     });
@@ -179,8 +179,6 @@ describe('parseRewrites', () => {
 
         test.each([
             ['a counter before the word', 'Many months ahead.', 'months', 'month', word('月', 'つき'), 'ヶ月', 'かげつ', true],
-            ['a number and counter', 'I went three times.', 'times', 'time', word('回', 'かい'), '三回', 'さんかい', true],
-            ['a counter reading after a number', 'Two people came.', 'people', 'person', word('人', 'ひと'), '二人', 'ふたり', true],
             ['a te-form', 'I eat and run.', 'eat', 'eat', word('食べる', 'たべる'), '食べて', 'たべて', true],
             ['an irregular stem', 'He came.', 'came', 'come', word('来る', 'くる'), '来た', 'きた', true],
             ['a kana word written in kana', 'Play some music.', 'Play', 'play', word('かける', 'かける'), 'かけて', 'かけて', true],
@@ -193,6 +191,13 @@ describe('parseRewrites', () => {
             ['a kanji the word does not have', 'I eat.', 'eat', 'eat', word('食べる', 'たべる'), '食事', 'しょくじ', false],
         ])('%s', (_, text, surface, key, entry, native, reading, accepted) => {
             expect(one(text, surface, key, entry, native, reading)).toBe(accepted);
+        });
+
+        test('a number and counter, with the English number dropped; a counter reading changes after it', () => {
+            const times = sentence('I went three times.', ['times', 'time']);
+            expect(accepts(times, [{ t: 'I went ' }, { w: 'time', item: '回', native: '三回', reading: 'さんかい' }, { t: '.' }], { time: [word('回', 'かい')] })).toBe(true);
+            const people = sentence('Two people came.', ['people', 'person']);
+            expect(accepts(people, [{ w: 'person', item: '人', native: '二人', reading: 'ふたり' }, { t: ' came.' }], { person: [word('人', 'ひと')] })).toBe(true);
         });
 
         test('来る and する may change their stem in the reading', () => {
@@ -243,7 +248,25 @@ describe('parseRewrites', () => {
         const months = sentence('In 3 months.', ['months', 'month']);
         const m = { month: [word('月', 'つき')] };
         expect(accepts(months, [{ t: 'In ' }, { w: 'month', item: '月', native: '3ヶ月', reading: 'さんかげつ' }, { t: '.' }], m)).toBe(true);
-        expect(accepts(months, [{ t: 'In ' }, { w: 'month', item: '月', native: '三ヶ月', reading: 'さんかげつ' }, { t: '.' }], m)).toBe(false);
+    });
+
+    test('a number may move into the form, but is never said twice', () => {
+        const months = sentence('In 3 months.', ['months', 'month']);
+        const m = { month: [word('月', 'つき')] };
+        const form = native => ({ w: 'month', item: '月', native, reading: 'さんかげつ' });
+        expect(accepts(months, [{ t: 'In ' }, form('三ヶ月'), { t: '.' }], m)).toBe(true);
+        expect(accepts(months, [{ t: 'In 3 ' }, form('三ヶ月'), { t: '.' }], m)).toBe(false);
+        expect(accepts(months, [{ t: 'In 3 ' }, form('3ヶ月'), { t: '.' }], m)).toBe(false);
+        expect(accepts(months, [{ t: 'In ' }, form('五ヶ月'), { t: '.' }], m)).toBe(false);
+        const points = sentence('We got three points.', ['points', 'point']);
+        const p = { point: [word('点', 'てん')] };
+        const pt = native => ({ w: 'point', item: '点', native, reading: 'さんてん' });
+        expect(accepts(points, [{ t: 'We got three ' }, pt('三点'), { t: '.' }], p)).toBe(false);
+        expect(accepts(points, [{ t: 'We got ' }, pt('三点'), { t: '.' }], p)).toBe(true);
+        expect(accepts(points, [{ t: 'We got three ' }, pt('点'), { t: '.' }], p)).toBe(true);
+        // A word that is written with a numeral adds no number (一緒 = together).
+        const together = sentence('We ate together.', ['together', 'together']);
+        expect(accepts(together, [{ t: 'We ate ' }, { w: 'together', item: '一緒', native: '一緒に', reading: 'いっしょに' }, { t: '.' }], { together: [word('一緒', 'いっしょ')] })).toBe(true);
     });
 
     describe('several words for one key', () => {
@@ -352,6 +375,10 @@ describe('parseRewrites', () => {
         expect(parseRewrites(reply([{ id: 'x', segments }]), [s], 0, { can: [word('缶', 'かん')] }, 'ja').x[1].c).toBe(1);
     });
 
+    test('a grammar segment at level 0 is dropped, not the whole sentence', () => {
+        expect(parseRewrites(reply([{ id: 's1', segments: [...good.slice(0, 3), { g: 'で' }, ...good.slice(3)] }]), [s1], 0, vocab)).toMatchObject({ s1: good });
+    });
+
     test('a sentence named twice in one reply is rejected', () => {
         expect(parseRewrites(reply([{ id: 's1', segments: good }, { id: 's1', segments: good }]), [s1], 0, vocab)).toEqual({});
     });
@@ -360,7 +387,6 @@ describe('parseRewrites', () => {
         ['nothing at all', []],
         ['a word used more often than it was matched', [{ t: 'I ' }, good[1], good[1], { t: ' lunch at school.' }]],
         ['a word that is not a candidate', [{ t: 'I ' }, { w: 'drink', item: '飲む', native: '飲んだ', reading: 'のんだ' }, { t: ' lunch at school.' }]],
-        ['a grammar segment at level 0', [...good.slice(0, 3), { g: 'で' }, ...good.slice(3)]],
         ['drifted English', [{ t: 'Totally different words here ' }, good[1]]],
         ['HTML-ish or unknown fields', [{ html: '<b>x</b>' }]],
         ['a word without native text', [{ t: 'I ' }, { ...good[1], native: '', reading: '' }, { t: ' lunch at school.' }]],

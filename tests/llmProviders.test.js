@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals';
 import { callLlm } from '../src/lib/llmProviders.js';
-import { REWRITE_SCHEMA } from '../src/lib/rewrite.js';
+import { rewriteSchema } from '../src/lib/rewrite.js';
 
 const okJson = body => ({ ok: true, status: 200, json: async () => body });
 const lastBody = () => JSON.parse(global.fetch.mock.calls.at(-1)[1].body);
@@ -13,7 +13,7 @@ beforeEach(() => {
     browser.storage.local.set.mockResolvedValue();
 });
 
-const request = { system: 'SYS', prompt: 'PROMPT', schema: REWRITE_SCHEMA };
+const request = { system: 'SYS', prompt: 'PROMPT', schema: rewriteSchema(0) };
 
 describe('Anthropic', () => {
     const settings = model => ({ llmProvider: 'anthropic', llmModel: model, apiKey: 'k' });
@@ -32,7 +32,7 @@ describe('Anthropic', () => {
         expect(body.messages).toEqual([{ role: 'user', content: 'PROMPT' }]);
         expect(body.output_config).toEqual({
             effort: 'low',
-            format: { type: 'json_schema', schema: REWRITE_SCHEMA },
+            format: { type: 'json_schema', schema: rewriteSchema(0) },
         });
         expect(body).not.toHaveProperty('temperature');
         expect(body.max_tokens).toBeGreaterThan(1024);

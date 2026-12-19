@@ -8,7 +8,7 @@ import {
     rewriteSystemPrompt,
     parseRewrites,
     effectiveGrammarLevel,
-    REWRITE_SCHEMA,
+    rewriteSchema,
 } from '../lib/rewrite.js';
 import {
     rewriteKey,
@@ -76,7 +76,7 @@ const rewriteBatch = async (batch, { vocab, lang, level, settings }, signal) => 
     );
     if (!limit.allowed) throw new Error(limit.reason);
     try {
-        return parseRewrites(await callLlm(settings, { system, prompt, schema: REWRITE_SCHEMA, signal }), batch, level, vocab, lang);
+        return parseRewrites(await callLlm(settings, { system, prompt, schema: rewriteSchema(level), signal }), batch, level, vocab, lang);
     } finally {
         limit.release();
     }

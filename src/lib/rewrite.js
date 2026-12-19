@@ -10,7 +10,7 @@
 import { isKanji } from './textProcessing.js';
 
 // Part of every cache key: bump it when the prompt or validator changes what a rewrite means.
-export const PROMPT_VERSION = 10;
+export const PROMPT_VERSION = 11;
 
 const MIN_OVERLAP = 0.7;
 const MAX_FIELD_LENGTH = 60;
@@ -21,7 +21,7 @@ const MAX_FIELD_LENGTH = 60;
 const GRAMMAR_LEVELS = {
     0: {
         allowsGrammar: false,
-        rules: `Do not use "g" segments. Keep the English word order. You may drop an English word that the Japanese form already expresses (an article, auxiliary or negation), but otherwise copy the sentence as written.`,
+        rules: `Keep the English word order. You may drop an English word that the Japanese form already expresses (an article, auxiliary or negation), but otherwise copy the sentence as written.`,
     },
 };
 // ---------------------------------------------------------------------------------------------
@@ -118,8 +118,7 @@ In each sentence, a simple matcher has marked candidates as {index:text|key}, wh
 Rewrite each sentence as a list of segments:
 - {"t": "..."}: English text from the sentence.
 - {"w": "key", "item": "word (reading)", "native": "...", "reading": "...", "note": "..."}: a vocabulary word. "w" must be the key of one of that sentence's candidates. "item" is the word you picked, copied with its reading exactly as listed, e.g. "回 (かい)". "native" is that word inflected to fit the sentence (past, progressive, negative, or the te-form where the clause needs it), with no particle or English ending attached (学校, not 学校に; 文字, not 文字s); "reading" is its reading (kana for Japanese; an empty string if the language has no separate reading). Only when "native" differs from the listed word, add "note": one short English line naming the grammar it adds ("past: ate", "より = more than (comparative)", "〜ている: ongoing action"); otherwise leave "note" out.
-- {"g": "..."}: a target-language grammar element such as a particle.
-
+${allowsGrammar(level) ? '- {"g": "..."}: a target-language grammar element such as a particle.\n' : ''}
 Replace a candidate when its meaning here is the word's meaning. Keep it in English when:
 - the part of speech differs from the word: a noun never replaces a verb or modal (book = 本 does not replace "book a flight");
 - it is a grammatical or idiomatic use whose meaning isn't the word's ("go ahead", "come up with", "make do", "it's about time");
@@ -128,7 +127,7 @@ Replace a candidate when its meaning here is the word's meaning. Keep it in Engl
 "native" must be a form of the word you picked, never a different word. Prefer the word's plain form with the English modifier kept ("more 重要", "higher" → "more 高い") over building a construction such as より高い; use one only where the English has no word to keep, and then explain it in "note".
 
 Grammar in the Japanese form: if "native" carries some grammar (negation, comparison with より, tense, potential, passive), drop the English words for it. Never express it twice: not "don't 知らない", not "a より良い term than". If you keep the English words, use the plain form.
-Copy numbers, punctuation and spacing exactly as written.
+Copy numbers, punctuation and spacing exactly as written. A number may move into the Japanese form with its counter ("three times" → 三回); then drop it from the English, never write it twice (not "three 三回").
 
 ${GRAMMAR_LEVELS[effectiveGrammarLevel(level)].rules}
 
@@ -144,7 +143,8 @@ const closed = (required, optional = []) => ({
     additionalProperties: false,
 });
 
-export const REWRITE_SCHEMA = {
+/** The reply's JSON schema; "g" segments only where the level allows them. */
+export const rewriteSchema = level => ({
     type: 'object',
     properties: {
         sentences: {
@@ -155,7 +155,13 @@ export const REWRITE_SCHEMA = {
                     id: { type: 'string' },
                     segments: {
                         type: 'array',
-                        items: { anyOf: [closed(['t']), closed(['w', 'item', 'native', 'reading'], ['note']), closed(['g'])] },
+                        items: {
+                            anyOf: [
+                                closed(['t']),
+                                closed(['w', 'item', 'native', 'reading'], ['note']),
+                                ...(allowsGrammar(level) ? [closed(['g'])] : []),
+                            ],
+                        },
                     },
                 },
                 required: ['id', 'segments'],
@@ -165,7 +171,7 @@ export const REWRITE_SCHEMA = {
     },
     required: ['sentences'],
     additionalProperties: false,
-};
+});
 
 /** `sentences`: [{id, text, candidates: [{key, start, end, surface, items?}]}]. */
 export const buildRewritePrompt = (sentences, vocab, lang) => {
@@ -192,7 +198,14 @@ const ADDABLE = new Set(['a', 'an', 'the']);
 const NEGATORS = new Set(['not', 'never', 'cannot', 'no', 'nobody', 'nothing', 'none', 'neither', 'nor', 'nowhere']);
 const isNegator = t => NEGATORS.has(t) || t.endsWith("n't");
 const COMPARATIVES = new Set(['than', 'more', 'less']);
-const numbers = text => text.normalize('NFKC').match(/\d+(?:[.,]\d+)*/g) ?? [];
+// Numbers in order, as written: digits, or English number words as digits.
+const NUMBER_WORDS = Object.fromEntries([
+    ...'zero one two three four five six seven eight nine ten eleven twelve'.split(' ').map((w, i) => [w, String(i)]),
+    ...'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ').map((w, i) => [w, String(20 + 10 * i)]),
+]);
+const numbers = text => [...text.normalize('NFKC').matchAll(/\d+(?:[.,]\d+)*|[a-z]+/gi)]
+    .map(([m]) => (/\d/.test(m) ? m : NUMBER_WORDS[m.toLowerCase()]))
+    .filter(Boolean);
 // Apostrophes and hyphens belong to words ("doesn't", "well-known"), so they aren't compared.
 const punctuation = text => text.normalize('NFKC').match(/[.,!?;:()[\]"“”…—–]/g) ?? [];
 
@@ -213,6 +226,30 @@ const NUMERAL = /^[0-9０-９〇一二三四五六七八九十百千万億]$/u;
 // Kanji that follow a number as counters. 日 and 本 are among them, so a counter only counts
 // right after a numeral (三日), never on its own (日本 is not a form of 本).
 const COUNTERS = new Set([...'回人本枚匹個冊台杯度番階件名歳才年月日時分秒週円点位頭羽軒着通号倍割']);
+
+// The numbers a Japanese form writes (三ヶ月, 3回), as digits.
+const KANJI_DIGITS = { 〇: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+const KANJI_UNITS = { 十: 10, 百: 100, 千: 1000 };
+const KANJI_GROUPS = { 万: 1e4, 億: 1e8 };
+const numeralValue = run => {
+    if (/^\d+$/.test(run)) return run;
+    let total = 0;
+    let group = 0;
+    let digit = 0;
+    for (const ch of run) {
+        if (/\d/.test(ch)) digit = digit * 10 + Number(ch);
+        else if (ch in KANJI_DIGITS) digit = digit * 10 + KANJI_DIGITS[ch];
+        else if (ch in KANJI_UNITS) {
+            group += (digit || 1) * KANJI_UNITS[ch];
+            digit = 0;
+        } else {
+            total += (group + digit || 1) * KANJI_GROUPS[ch];
+            group = digit = 0;
+        }
+    }
+    return String(total + group + digit);
+};
+const formNumbers = native => [...native.normalize('NFKC').matchAll(/[0-9〇一二三四五六七八九十百千万億]+/gu)].map(([m]) => numeralValue(m));
 
 // Kana spelling the start of the word's kana. くる and する change their stem (こない, しない).
 const hasJapaneseStem = (form, base) => {
@@ -311,7 +348,7 @@ const validateSegments = (segments, sentence, level, vocab, lang) => {
     const out = [];
     const emitted = []; // English tokens in output order: written text and replaced surfaces
     let english = '';
-    const rendered = []; // t and native, in order, for the numbers
+    const numbersSaid = []; // in t and in forms, in order
     let negatedForms = 0;
     let comparedForms = 0;
 
@@ -321,9 +358,11 @@ const validateSegments = (segments, sentence, level, vocab, lang) => {
             out.push({ t: seg.t });
             emitted.push(...tokens(seg.t).map(t => ({ t, written: true })));
             english += seg.t;
-            rendered.push(seg.t);
+            numbersSaid.push(...numbers(seg.t));
         } else if (fields.length === 1 && isText(seg.g) && seg.g && allowsGrammar(level)) {
             out.push({ g: seg.g });
+        } else if (fields.length === 1 && isText(seg.g)) {
+            // Grammar the level doesn't allow: the English around it still reads.
         } else if (typeof seg?.w === 'string' && fields.every(f => ['w', 'item', 'native', 'reading', 'note'].includes(f))) {
             const key = keyByLower.get(seg.w.toLowerCase());
             const pos = emitted.length;
@@ -347,8 +386,10 @@ const validateSegments = (segments, sentence, level, vocab, lang) => {
             if (compared) comparedForms++;
             const note = native !== entry.native && (cleanNote(seg.note) ?? (compared ? COMPARATIVE_NOTE : null));
             out.push({ w: key, item: entry.item, native, reading, ...(note ? { note } : {}), c: unused[idx].index });
-            emitted.push(...tokens(unused.splice(idx, 1)[0].surface).map(t => ({ t, written: false })));
-            rendered.push(native);
+            const { surface } = unused.splice(idx, 1)[0];
+            emitted.push(...tokens(surface).map(t => ({ t, written: false })));
+            // A word written with a numeral (一緒, 一) adds no number of its own: it means its English.
+            numbersSaid.push(...(formNumbers(entry.native).length ? numbers(surface) : formNumbers(native)));
         } else {
             reject(`unexpected segment ${JSON.stringify(seg)}`);
         }
@@ -379,7 +420,8 @@ const validateSegments = (segments, sentence, level, vocab, lang) => {
     const negators = list => list.filter(isNegator).length;
     if (negators(written) + negatedForms !== negators(original)) reject('negation dropped or doubled');
     if (comparedForms && written.some(t => COMPARATIVES.has(t))) reject('comparison said twice');
-    if (numbers(rendered.join(' ')).join() !== numbers(sentence.text).join()) reject('numbers changed');
+    // A number may move into a form (三ヶ月 for "3 months"), but not change or be said twice.
+    if (numbersSaid.join() !== numbers(sentence.text).join()) reject('numbers changed');
     if (punctuation(english).join('') !== punctuation(sentence.text).join('')) reject('punctuation changed');
     return out;
 };
