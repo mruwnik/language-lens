@@ -21,7 +21,8 @@ const mergeWord = (item, key, word) => {
         item.kanjiViewCounts = item.kanjiViewCounts ?? {};
         item.kanjiViewCounts[k] = (item.kanjiViewCounts[k] ?? 0) + n;
     });
-    if (typeof word.useKanji === 'boolean') item.useKanji = item.useKanji || word.useKanji;
+    // Unscheduled items show furigana, so only `true` overrides anything.
+    if (word.useKanji === true) item.useKanji = true;
 };
 
 export const newItem = ({ keys = [], reading, gloss, origin = 'user', ...rest } = {}) => ({
@@ -61,7 +62,15 @@ export const migrate = stored => {
     return { ...rest, version: VERSION, items };
 };
 
-const showKanji = item => item.useKanji ?? (item.stability ?? 0) >= RUBY_UNTIL_DAYS;
+const kanjiByStability = item => (item.stability ?? 0) >= RUBY_UNTIL_DAYS;
+const showKanji = item => item.useKanji ?? kanjiByStability(item);
+
+/** The popup's kanji toggle, kept only while it differs from what stability gives. */
+export const setKanjiOverride = (item, useKanji) => {
+    if (typeof useKanji !== 'boolean') return;
+    if (useKanji === kanjiByStability(item)) delete item.useKanji;
+    else item.useKanji = useKanji;
+};
 
 /** English key -> what pages display: {native, ruby, useKanji, item, ...schedule}. */
 export const wordsView = data => {

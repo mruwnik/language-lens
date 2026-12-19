@@ -23,6 +23,7 @@ describe('migrate', () => {
             viewCount: 5, kanjiViewCounts: { 私: 3 }, useKanji: true, base: null, stability: null,
         });
         expect(data.items['方']).toMatchObject({ keys: ['way'], reading: 'かた', viewCount: 1 });
+        expect(migrate({ words: { x: { native: 'x', useKanji: false } } }).items.x).not.toHaveProperty('useKanji');
         expect(data.items['方#ほう']).toMatchObject({ keys: ['direction'], reading: 'ほう', viewCount: 0 });
         expect(data).not.toHaveProperty('words');
     });

@@ -4,7 +4,7 @@ import { getTokenUsage, getDateKey, getMonthStartKey } from '../lib/tokenCounter
 import { loadCache } from '../lib/translationCache.js';
 import { handleRewrite, handleRequestNewWords, llmConfigured } from './rewriter.js';
 import { handleVocabMessage, onEventsRecorded } from './vocabStore.js';
-import { handleSyncMessage, onAlarm, onRecorded, startSync } from './sync.js';
+import { handleSyncMessage, onAlarm, onRecorded, autoSync, ensureAlarm } from './sync.js';
 import { restoreBadge } from './llmStatus.js';
 
 const ICONS = {
@@ -157,8 +157,10 @@ browser.runtime.onConnect.addListener(port => {
 
 // Registered synchronously, so an alarm that wakes the background is delivered.
 browser.alarms?.onAlarm.addListener(onAlarm);
+browser.runtime.onStartup?.addListener(() => autoSync());
+browser.runtime.onInstalled?.addListener(() => autoSync());
 onEventsRecorded(onRecorded);
-startSync().catch(err => console.error('Sync failed to start:', err));
+ensureAlarm().catch(err => console.error('Could not schedule sync:', err));
 
 // Old installs can have a retired model saved, which would fail every request.
 Promise.all([loadCache(), repairSavedModels(), restoreBadge()])

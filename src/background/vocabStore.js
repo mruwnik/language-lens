@@ -7,10 +7,11 @@
 // synced, otherwise empty, so standalone the outbox is the item's whole history.
 import { withDefaults } from '../lib/languageData.js';
 import { fold, localDay, isoLocal } from '../lib/fsrs.js';
-import { front, newItem, put, wordsView } from '../lib/items.js';
+import { front, newItem, put, setKanjiOverride, wordsView } from '../lib/items.js';
 
 export const outboxKey = lang => `outbox:${lang}`;
-// Standalone, the outbox only grows; past this, its oldest whole days are folded into bases.
+// Standalone, the outbox only grows (one key, rewritten on every flush); past this, its oldest
+// whole days are folded into bases.
 export const MAX_OUTBOX = 20000;
 const FLAG_EVENTS = new Set(['retire', 'restore']);
 
@@ -36,10 +37,11 @@ const serially = fn => {
  */
 const write = (lang, change, { defaults = false } = {}) => serially(async () => {
     const key = outboxKey(lang);
-    const { [lang]: stored, [key]: outbox = [] } = await browser.storage.local.get([lang, key]);
+    const { [lang]: stored, [key]: outbox = [], syncSettings } = await browser.storage.local.get([lang, key, 'syncSettings']);
     const state = { data: stored || defaults ? withDefaults(lang, stored) : null, outbox };
     if (await change(state)) {
-        compact(state);
+        // Syncing drains the outbox; compacting would drop events the server hasn't had.
+        if (!syncSettings?.enabled) compact(state);
         await browser.storage.local.set({ [lang]: state.data, [key]: state.outbox });
     }
     return state;
@@ -75,9 +77,10 @@ const compact = ({ data, outbox }) => {
     outbox.splice(0, outbox.length, ...kept);
 };
 
+// Active items first: a retired one can still hold the key.
 const itemWithKey = (items, key) => {
     const lower = String(key).toLowerCase();
-    const ids = Object.keys(items);
+    const ids = Object.keys(items).sort((a, b) => Number(items[a].retired) - Number(items[b].retired));
     return ids.find(id => items[id].keys.includes(key))
         ?? ids.find(id => items[id].keys.some(k => k.toLowerCase() === lower));
 };
@@ -113,7 +116,7 @@ const addKey = (data, outbox, key, word) => {
         if (item.synced) edit(outbox, { item: id, keys: item.keys });
     }
     if (item.retired) edit(outbox, { item: id, event: 'restore' });
-    if (typeof word.useKanji === 'boolean') item.useKanji = word.useKanji;
+    setKanjiOverride(item, word.useKanji);
     return id;
 };
 
@@ -151,7 +154,7 @@ export const updateVocab = (lang, { words = {}, settings = {}, onlyNew = false }
                 else delete current.reading;
                 if (current.synced) edit(outbox, { item: id, reading: reading ?? '' });
             }
-            if (typeof word.useKanji === 'boolean') current.useKanji = word.useKanji;
+            setKanjiOverride(current, word.useKanji);
             return;
         }
         touched.add(addKey(data, outbox, key, word));
@@ -190,8 +193,11 @@ export const recordEvents = (lang, events = [], source = 'lens') => write(lang, 
         const item = Object.hasOwn(data.items, id) && data.items[id];
         if (!item || typeof event !== 'string' || typeof ts !== 'string' || Number.isNaN(Date.parse(ts))) return;
         const day = localDay(ts);
-        if (!FLAG_EVENTS.has(event)
-            && outbox.some(e => e.item === id && e.event === event && localDay(e.ts) === day)) return;
+        if (!FLAG_EVENTS.has(event)) {
+            // Kept on the item, since the outbox empties on every sync.
+            if (item.queued?.[event] === day) return;
+            item.queued = { ...item.queued, [event]: day };
+        }
         if (note) item.note = note;
         outbox.push({
             id: uuid(), ts, item: id, event, source,

@@ -246,6 +246,15 @@ describe('DOM bookkeeping', () => {
             expect(c.onAsk).not.toHaveBeenCalled();
         });
 
+        test('a word re-rendered while hovered is forgotten, not counted on the next hover', () => {
+            enter();
+            jest.advanceTimersByTime(500);
+            word.remove();
+            renderNode(document.querySelector('p').appendChild(document.createTextNode('I eat.')), [{ start: 2, end: 5, word: { key: 'eat', surface: 'eat' } }], c);
+            document.querySelector('.language-lens-word').dispatchEvent(new window.MouseEvent('mouseenter'));
+            expect(c.onAsk).not.toHaveBeenCalled();
+        });
+
         test('a hover still held when the page goes away counts', () => {
             enter();
             jest.advanceTimersByTime(500);

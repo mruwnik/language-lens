@@ -191,6 +191,18 @@ test('ambiguous fronts go to the candidate with the same reading', async () => {
     expect(Object.hasOwn(items(), '方')).toBe(false);
 });
 
+test('automatic syncs are throttled; queued events start one early', async () => {
+    expect(await sync.autoSync()).toMatchObject({ state: 'ok' });
+    expect(await sync.autoSync()).toEqual({ state: 'skipped' });
+    storage.syncLastAttempt = 0;
+    sync.onRecorded('ja', sync.EARLY_SYNC_EVENTS - 1);
+    await tick();
+    expect(storage.syncLastAttempt).toBe(0);
+    sync.onRecorded('ja', sync.EARLY_SYNC_EVENTS);
+    await tick(); await tick();
+    expect(storage.syncLastAttempt).toBeGreaterThan(0);
+});
+
 describe('auth', () => {
     test('an expired token is refreshed once for concurrent syncs, and saved before use', async () => {
         server.token = 'A-new';

@@ -89,14 +89,15 @@ const speakerIcon = () => {
 // Reading the tooltip takes this long; a brush past with the mouse isn't asking.
 export const ASK_HOVER_MS = 400;
 
-// The word under the mouse: {key, since, answered, ctx}.
+// The word under the mouse: {key, el, since, answered, ctx}.
 let hovering = null;
 
 /** Ends the current hover: held long enough and not answered in the tooltip, it was asking. */
 export const endHover = () => {
     const h = hovering;
     hovering = null;
-    if (h && !h.answered && Date.now() - h.since >= ASK_HOVER_MS) h.ctx.onAsk(h.key);
+    // A word re-rendered away mid-hover never got its mouseleave; the hover is unknowable.
+    if (h && h.el.isConnected && !h.answered && Date.now() - h.since >= ASK_HOVER_MS) h.ctx.onAsk(h.key);
 };
 
 const answerButton = (className, label, title, onClick) => {
@@ -147,7 +148,7 @@ const wordElement = (key, original, form, ctx) => {
     span.appendChild(tooltip(original, entry, form.native, key, ctx));
     span.addEventListener('mouseenter', () => {
         endHover();
-        hovering = { key, since: Date.now(), answered: false, ctx };
+        hovering = { key, el: span, since: Date.now(), answered: false, ctx };
     });
     span.addEventListener('mouseleave', () => {
         if (hovering?.key === key) endHover();

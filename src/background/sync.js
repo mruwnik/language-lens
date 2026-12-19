@@ -195,12 +195,21 @@ export const syncAll = async () => {
     }
 };
 
-/** Wired from background.js: the alarm, startup, and early syncs as events pile up. */
-export const startSync = () => {
-    browser.alarms?.get(ALARM).then(existing => {
-        if (!existing) browser.alarms.create(ALARM, { periodInMinutes: PERIOD_MINUTES });
-    });
+const LAST_ATTEMPT_KEY = 'syncLastAttempt';
+// Chrome restarts an idle service worker often, so wakes alone mustn't each cost a request.
+export const MIN_AUTO_GAP_MS = 5 * 60000;
+
+/** Syncs unless an automatic sync was tried recently. */
+export const autoSync = async () => {
+    const { [LAST_ATTEMPT_KEY]: last = 0 } = await browser.storage.local.get([LAST_ATTEMPT_KEY]);
+    if (Date.now() - last < MIN_AUTO_GAP_MS) return { state: 'skipped' };
+    await browser.storage.local.set({ [LAST_ATTEMPT_KEY]: Date.now() });
     return syncAll();
+};
+
+/** Called on every background start: keeps the periodic alarm registered. */
+export const ensureAlarm = async () => {
+    if (!(await browser.alarms?.get(ALARM))) browser.alarms?.create(ALARM, { periodInMinutes: PERIOD_MINUTES });
 };
 
 export const onAlarm = alarm => {
@@ -208,7 +217,7 @@ export const onAlarm = alarm => {
 };
 
 export const onRecorded = (lang, queued) => {
-    if (queued >= EARLY_SYNC_EVENTS) syncAll();
+    if (queued >= EARLY_SYNC_EVENTS) autoSync();
 };
 
 /** Returns undefined for messages that are not about sync. */

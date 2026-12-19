@@ -91,6 +91,37 @@ test('the store queues one of each event per item per day, across tabs', async (
     expect(outbox().map(e => e.ts)).toEqual([ts, '2026-12-20T05:00:00+09:00']);
 });
 
+test('one weak pass a day per item, also after the outbox was drained by a sync', async () => {
+    await vocab.loadVocab();
+    const ts = '2026-12-19T12:00:00+09:00';
+    await vocabStore.recordEvents('ja', [{ item: '猫', event: 'recognized', ts }]);
+    await vocabStore.applySync('ja', { sent: outbox().map(e => e.id), response: { items: [], rejected: [] }, sync: {} });
+    expect(outbox()).toEqual([]);
+    await vocabStore.recordEvents('ja', [{ item: '猫', event: 'recognized', ts: '2026-12-19T20:00:00+09:00' }]);
+    expect(outbox()).toEqual([]);
+});
+
+test('the kanji toggle is stored only while it differs from what stability gives', async () => {
+    await vocabStore.updateVocab('ja', { words: { cat: { native: '猫', ruby: 'ねこ', useKanji: false } } });
+    expect(storage.ja.items['猫']).not.toHaveProperty('useKanji');
+    await vocabStore.updateVocab('ja', { words: { cat: { native: '猫', ruby: 'ねこ', useKanji: true } } });
+    expect(storage.ja.items['猫'].useKanji).toBe(true);
+    // An import round trip sends back what was displayed, which must not pin it.
+    storage.ja.items['猫'] = { ...storage.ja.items['猫'], useKanji: undefined, stability: 25 };
+    await vocabStore.updateVocab('ja', { words: { cat: { native: '猫', ruby: 'ねこ', useKanji: true } } });
+    expect(storage.ja.items['猫'].useKanji).toBeUndefined();
+});
+
+test('a key also on a retired item edits the active one', async () => {
+    await vocab.loadVocab();
+    vocab.recordEvents('ja', [{ key: 'cat', event: 'wrong', note: 'x' }]);
+    await vocab.flushEvents();
+    await vocabStore.updateVocab('ja', { words: { cat: { native: 'ネコ' } } });
+    await vocabStore.recordShown('ja', [{ key: 'cat', kanji: [] }]);
+    expect(storage.ja.items['ネコ']).toMatchObject({ keys: ['cat'], viewCount: 1 });
+    expect(storage.ja.items['猫'].viewCount).toBe(35);
+});
+
 test('knew it is sent at once; wrong word retires the item with a note', async () => {
     await vocab.loadVocab();
     vocab.recordEvents('ja', [{ key: 'cat', event: 'good' }]);
@@ -110,10 +141,10 @@ test('concurrent writers from tabs and the popup never lose each other\'s update
         vocab.flushEvents(),
         vocabStore.updateVocab('ja', { words: { dog: { native: '犬' } } }),
         vocabStore.recordShown('ja', [{ key: 'eat', kanji: [] }]),
-        vocabStore.updateVocab('ja', { words: { cat: { native: '猫', ruby: 'ねこ', useKanji: false } } }),
+        vocabStore.updateVocab('ja', { words: { cat: { native: '猫', ruby: 'ねこ', useKanji: true } } }),
     ]);
     expect(storage.ja.items['犬']).toMatchObject({ keys: ['dog'] });
-    expect(storage.ja.items['猫']).toMatchObject({ viewCount: 36, useKanji: false, reps: 1 });
+    expect(storage.ja.items['猫']).toMatchObject({ viewCount: 36, useKanji: true, reps: 1 });
     expect(storage.ja.items['食べる'].viewCount).toBe(1);
 });
 

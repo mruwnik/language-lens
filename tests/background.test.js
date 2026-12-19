@@ -21,7 +21,7 @@ const addListener = name => jest.fn(fn => { listeners[name] = fn; });
 global.browser = {
     // A failure stored before this start.
     storage: { local: { get: jest.fn(async key => (key === 'llmStatus' ? { llmStatus: { error: 'x', at: 1 } } : {})), set: jest.fn() } },
-    runtime: { onMessage: { addListener: addListener('message') }, onConnect: { addListener: addListener('connect') } },
+    runtime: { onMessage: { addListener: addListener('message') }, onConnect: { addListener: addListener('connect') }, onStartup: { addListener: addListener('startup') } },
     alarms: { onAlarm: { addListener: addListener('alarm') }, get: async () => undefined, create: (...args) => alarms.push(args) },
     action: { setIcon: jest.fn(), setTitle: jest.fn(), setBadgeText: jest.fn(async badge => { badges.push(badge); }), setBadgeBackgroundColor: jest.fn() },
 };
@@ -43,6 +43,7 @@ test('a stored LLM failure shows the badge on start', async () => {
 test('sync is scheduled on start and answers messages, off until enabled', async () => {
     expect(alarms).toEqual([['lens-sync', { periodInMinutes: 15 }]]);
     expect(listeners.alarm).toBeDefined();
+    expect(listeners.startup).toBeDefined();
     await expect(sendMessage({ type: 'SYNC_NOW' })).resolves.toEqual({ state: 'off' });
 });
 
