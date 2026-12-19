@@ -182,4 +182,40 @@ describe('seen tracking', () => {
         jest.advanceTimersByTime(1000);
         expect(onSeen).not.toHaveBeenCalled();
     });
+
+    const setVisibility = state => {
+        Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+        document.dispatchEvent(new window.Event('visibilitychange'));
+    };
+
+    test('nothing counts while the tab is hidden; dwell restarts when it is shown', () => {
+        const onSeen = jest.fn();
+        const tracker = createSeenTracker(onSeen);
+        const el = document.createElement('span');
+        document.body.appendChild(el);
+        tracker.watch(el);
+        observers[0].fire(el, 1);
+        jest.advanceTimersByTime(500);
+        setVisibility('hidden');
+        jest.advanceTimersByTime(5000);
+        expect(onSeen).not.toHaveBeenCalled();
+
+        setVisibility('visible');
+        jest.advanceTimersByTime(999);
+        expect(onSeen).not.toHaveBeenCalled();
+        jest.advanceTimersByTime(1);
+        expect(onSeen).toHaveBeenCalledWith(el);
+        tracker.reset();
+    });
+
+    test('removed elements stop being observed', () => {
+        const tracker = createSeenTracker(jest.fn());
+        const el = document.createElement('span');
+        document.body.appendChild(el);
+        tracker.watch(el);
+        el.remove();
+        observers[0].fire(el, 0);
+        expect(observers[0].targets.has(el)).toBe(false);
+        tracker.reset();
+    });
 });
