@@ -141,6 +141,15 @@ test('wrong here shows the sentence in English, records it, and that word is nev
     expect(visible(p)).toBe('I eat 魚.');
 });
 
+test('"got it" in the tooltip is recorded as hard', async () => {
+    document.body.innerHTML = '<p>I eat fish.</p>';
+    await start();
+    document.querySelector('.language-lens-knew').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await advance(10);
+    const events = browser.runtime.sendMessage.mock.calls.flat().filter(m => m.type === 'RECORD_EVENTS').flatMap(m => m.events);
+    expect(events.map(e => e.event)).toEqual(['hard']);
+});
+
 test('a key with several items offers them all; the one the rewrite picked is shown, seen and blocked', async () => {
     ratio = 1;
     document.hasFocus = () => true;

@@ -57,9 +57,10 @@ describe('wordsView', () => {
         expect(words).not.toHaveProperty('way');
     });
 
-    test('furigana go once stability passes the threshold, unless overridden', () => {
-        const item = { keys: ['cat'], reading: 'ねこ', stability: RUBY_UNTIL_DAYS };
+    test('furigana go once a confirmed stability passes the threshold, unless overridden', () => {
+        const item = { keys: ['cat'], reading: 'ねこ', stability: RUBY_UNTIL_DAYS, confirmed: true };
         expect(wordsView({ items: { 猫: item } }).cat.useKanji).toBe(true);
+        expect(wordsView({ items: { 猫: { ...item, confirmed: false } } }).cat.useKanji).toBe(false);
         expect(wordsView({ items: { 猫: { ...item, stability: 3 } } }).cat.useKanji).toBe(false);
         expect(wordsView({ items: { 猫: { ...item, useKanji: false } } }).cat.useKanji).toBe(false);
     });

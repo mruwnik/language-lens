@@ -125,7 +125,7 @@ test('the kanji toggle is stored only while it differs from what stability gives
     await vocabStore.updateVocab('ja', { words: { cat: { native: '猫', ruby: 'ねこ', useKanji: true } } });
     expect(storage.ja.items['猫'].useKanji).toBe(true);
     // An import round trip sends back what was displayed, which must not pin it.
-    storage.ja.items['猫'] = { ...storage.ja.items['猫'], useKanji: undefined, stability: 25 };
+    storage.ja.items['猫'] = { ...storage.ja.items['猫'], useKanji: undefined, stability: 25, confirmed: true };
     await vocabStore.updateVocab('ja', { words: { cat: { native: '猫', ruby: 'ねこ', useKanji: true } } });
     expect(storage.ja.items['猫'].useKanji).toBeUndefined();
 });
@@ -138,11 +138,12 @@ test('a key also on a retired item edits the active one', async () => {
     expect(storage.ja.items['猫'].viewCount).toBe(35);
 });
 
-test('knew it is sent at once', async () => {
+test('"got it" is a hard, sent at once: the English was already showing', async () => {
     await vocab.loadVocab();
-    vocab.recordEvents('ja', [{ item: '猫', event: 'good' }]);
+    vocab.recordEvents('ja', [{ item: '猫', event: 'hard' }]);
     await tick(); await tick(); await tick(); await tick(); await tick();
-    expect(storage.ja.items['猫']).toMatchObject({ confirmed: true, stability: 2.3065 });
+    expect(outbox().map(e => e.event)).toEqual(['hard']);
+    expect(storage.ja.items['猫']).toMatchObject({ confirmed: true });
 });
 
 describe('readings learned from rewrites', () => {
@@ -341,7 +342,7 @@ describe('onVocabChanged', () => {
         await onChanged({ 'outbox:ja': { newValue: [] } }, 'local');
         expect(cb).not.toHaveBeenCalled();
 
-        await onChanged(change(base, { 猫: item({ stability: 30 }) }), 'local');
+        await onChanged(change(base, { 猫: item({ stability: 30, confirmed: true }) }), 'local');
         await onChanged(change(base, { 猫: item({ retired: true }) }), 'local');
         await onChanged(change(base, { ...base, 犬: { keys: ['dog'] } }), 'local');
         await onChanged(change(base, base, { settings: { showKanji: false } }), 'local');

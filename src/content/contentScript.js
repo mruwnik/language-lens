@@ -43,7 +43,7 @@ const renderContext = () => ({
         hoveredHere.add(item);
         recordEvents(vocab.lang, [{ item, event: 'asked' }]);
     },
-    onKnew: item => recordEvents(vocab.lang, [{ item, event: 'good' }]),
+    onKnew: item => recordEvents(vocab.lang, [{ item, event: 'hard' }]),
     onWrongHere: (item, sentence, fromLlm) => markWrongHere(vocab.lang, item, sentence, fromLlm),
     onReading: (item, reading) => learnReading(vocab.lang, item, reading),
     onSpeak: (item, text) => speakWord(text, vocab.lang),

@@ -109,10 +109,10 @@ const queueEvent = (lang, item, event, source) => {
 
 /**
  * @param {string} lang
- * @param {{item: string, event: 'shown' | 'asked' | 'good'}[]} events
+ * @param {{item: string, event: 'shown' | 'asked' | 'hard'}[]} events
  *   shown: seen for a second; counts views and, unless the word was asked about on this page,
  *     is a weak pass (`recognized`). A later `asked` the same day overrides it in the fold.
- *   asked: hovered long enough to read the tooltip. good: "knew it".
+ *   asked: hovered long enough to read the tooltip. hard: "got it", said with the English showing.
  */
 export function recordEvents(lang, events) {
     let queued = false;
@@ -129,8 +129,8 @@ export function recordEvents(lang, events) {
             if (askedThisPage.has(id)) return;
             askedThisPage.add(id);
             queueEvent(lang, item, 'asked');
-        } else if (event === 'good') {
-            queueEvent(lang, item, 'good');
+        } else if (event === 'hard') {
+            queueEvent(lang, item, 'hard');
             urgent = true;
         } else {
             return;

@@ -65,7 +65,8 @@ export const migrate = stored => {
     return { ...rest, version: VERSION, items };
 };
 
-const kanjiByStability = item => (item.stability ?? 0) >= RUBY_UNTIL_DAYS;
+// Only explicit grades can take furigana away: weak passes stop below the threshold anyway.
+const kanjiByStability = item => Boolean(item.confirmed) && (item.stability ?? 0) >= RUBY_UNTIL_DAYS;
 const showKanji = item => item.useKanji ?? kanjiByStability(item);
 
 /** The popup's kanji toggle, kept only while it differs from what stability gives. */

@@ -1,15 +1,19 @@
 // fixtures/srs_vectors.json is the server's contract (local-mcp tests/srs_vectors.json, branch
 // learn-fsrs at 052368e). Refresh it with:
 //   git -C ../local-mcp show learn-fsrs:tests/srs_vectors.json > tests/fixtures/srs_vectors.json
-import { fold, localDay, retrievability, isoLocal } from '../src/lib/fsrs.js';
+import { fold, localDay, retrievability, isoLocal, WEAK_CAP_DAYS } from '../src/lib/fsrs.js';
 
 const vectors = require('./fixtures/srs_vectors.json');
 
 const sameInstant = (a, b) => (a === null || b === null ? a === b : Date.parse(a) === Date.parse(b));
 
+// Vectors that reach the weak-pass cap, which is now 14 days here and still 30 in the fixture
+// until the server's vectors are regenerated; checked against local expectations below.
+const AT_CAP = new Set(['weak_only_reaches_cap', 'explicit_lifts_cap', 'lapse_reimposes_cap']);
+
 // Bit-exact: the same formulas in the same operation order as py-fsrs.
 describe('contract vectors', () => {
-    test.each(vectors.map(v => [v.name, v]))('%s', (_, { events, expect: want }) => {
+    test.each(vectors.filter(v => !AT_CAP.has(v.name)).map(v => [v.name, v]))('%s', (_, { events, expect: want }) => {
         const got = fold(events);
         expect(got.stability).toBe(want.stability);
         expect(got.difficulty).toBe(want.difficulty);
@@ -18,6 +22,25 @@ describe('contract vectors', () => {
         const { reps, lapses, confirmed, retired, capped } = got;
         expect({ reps, lapses, confirmed, retired, capped })
             .toEqual({ reps: want.reps, lapses: want.lapses, confirmed: want.confirmed, retired: want.retired, capped: want.capped });
+    });
+});
+
+describe('weak passes stop at 14 days, below the 21-day furigana fade, until confirmed', () => {
+    const vector = name => vectors.find(v => v.name === name).events;
+
+    test('weak passes alone reach the cap and stay there', () => {
+        expect(WEAK_CAP_DAYS).toBe(14);
+        const got = fold(vector('weak_only_reaches_cap'));
+        expect(got).toMatchObject({ stability: 14, confirmed: false, capped: true });
+    });
+
+    test('an explicit grade lifts it; a lapse puts it back', () => {
+        const lifted = fold(vector('explicit_lifts_cap'));
+        expect(lifted).toMatchObject({ confirmed: true, capped: false });
+        expect(lifted.stability).toBeGreaterThan(14);
+        const lapsed = fold(vector('lapse_reimposes_cap'));
+        expect(lapsed.confirmed).toBe(false);
+        expect(lapsed.stability).toBeLessThanOrEqual(14);
     });
 });
 

@@ -17,7 +17,7 @@ const ROLLOVER_MS = 4 * 3600000;
 // Weak passes: a word seen in a sentence that gives its meaning away is weak evidence, so it
 // moves stability only part way and can't mature an item on its own.
 export const ALPHA = 0.15;
-export const WEAK_CAP_DAYS = 30;
+export const WEAK_CAP_DAYS = 14;
 
 const AGAIN = 1, HARD = 2, GOOD = 3, EASY = 4;
 const FAIL = new Set(['asked', 'misused', 'again']);
