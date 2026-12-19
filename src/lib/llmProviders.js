@@ -135,7 +135,7 @@ export async function callLlm(settings, request) {
             throw new Error(`Unsupported LLM provider: ${llmProvider}`);
     }
     // Cut-off replies are billed too, so they count before they fail.
-    await trackTokens(settings.llmModel, request.prompt, request.system, result.text, result.usage);
+    await trackTokens(settings.llmModel, request.prompt, request.system, result.text, result.usage, llmProvider);
     if (result.stopped) throw new Error(result.stopped);
     return result.text;
 }

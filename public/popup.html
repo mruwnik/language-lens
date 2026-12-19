@@ -161,26 +161,31 @@
   </details>
 
   <details id="tokenUsageDetails" class="card">
-    <summary>Token Usage</summary>
+    <summary>Usage</summary>
     <div class="token-usage">
       <div class="token-header">
-        <select id="timeRange" class="setting-select">
+        <select id="timeRange" class="setting-select" aria-label="Range">
           <option value="7">Last 7 days</option>
           <option value="30">Last 30 days</option>
           <option value="90">Last 90 days</option>
         </select>
-        <div class="token-stats">
-          <span class="stat-item">Input <strong id="totalInput">0</strong></span>
-          <span class="stat-item">Output <strong id="totalOutput">0</strong></span>
-          <span id="dailyLimitIndicator" class="limit-indicator"></span>
-          <span id="monthlyLimitIndicator" class="limit-indicator"></span>
+        <div class="segmented" role="group" aria-label="Show">
+          <button data-usage-view="cost" aria-pressed="true">Cost</button>
+          <button data-usage-view="tokens" aria-pressed="false">Tokens</button>
         </div>
+      </div>
+      <div id="usageTotals" class="usage-totals"></div>
+      <div class="token-limits">
+        <span id="dailyLimitIndicator" class="limit-indicator"></span>
+        <span id="monthlyLimitIndicator" class="limit-indicator"></span>
       </div>
       <div class="token-histogram"></div>
       <div class="token-legend">
-        <span class="legend-item"><span class="legend-color input-color"></span>Input tokens</span>
-        <span class="legend-item"><span class="legend-color output-color"></span>Output tokens</span>
+        <span class="legend-item legend-cost"><span class="legend-color cost-color"></span>Cost (USD)</span>
+        <span class="legend-item legend-tokens"><span class="legend-color input-color"></span>Input</span>
+        <span class="legend-item legend-tokens"><span class="legend-color output-color"></span>Output</span>
       </div>
+      <p id="usageNote" class="setting-help usage-note"></p>
     </div>
   </details>
 

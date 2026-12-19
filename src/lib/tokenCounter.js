@@ -43,16 +43,18 @@ const serially = fn => {
   return run;
 };
 
-export function updateTokenCount(model, inputTokens, outputTokens) {
-  return serially(() => applyTokenCount(model, inputTokens, outputTokens));
+export function updateTokenCount(model, inputTokens, outputTokens, provider) {
+  return serially(() => applyTokenCount(model, inputTokens, outputTokens, provider));
 }
 
-async function applyTokenCount(model, inputTokens, outputTokens) {
+async function applyTokenCount(model, inputTokens, outputTokens, provider) {
   const counts = await loadTokenCounts();
   const dateKey = getDateKey();
-  
+
   // Initialize structure if needed
   counts[model] = counts[model] || { input: {}, output: {} };
+  // Prices the usage: a self-hosted model may share a name with a paid one.
+  if (provider) counts[model].provider = provider;
   counts[model].input[dateKey] = (counts[model].input[dateKey] || 0) + inputTokens;
   counts[model].output[dateKey] = (counts[model].output[dateKey] || 0) + outputTokens;
 
@@ -103,12 +105,13 @@ export async function getTodayTokenUsage(model) {
  * @param {Object} actualCounts - Optional actual token counts from the API
  * @param {number} actualCounts.inputTokens - Actual input token count
  * @param {number} actualCounts.outputTokens - Actual output token count
+ * @param {string} provider - Which provider served the call
  */
-export async function trackTokens(model, prompt, systemPrompt, response, actualCounts = null) {
+export async function trackTokens(model, prompt, systemPrompt, response, actualCounts = null, provider = undefined) {
   const inputTokens = actualCounts?.inputTokens ?? estimateTokens(prompt + systemPrompt, model);
   const outputTokens = actualCounts?.outputTokens ?? estimateTokens(response, model);
   
-  await updateTokenCount(model, inputTokens, outputTokens);
+  await updateTokenCount(model, inputTokens, outputTokens, provider);
   return { inputTokens, outputTokens };
 }
 

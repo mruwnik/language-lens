@@ -37,6 +37,7 @@ describe('Anthropic', () => {
         expect(body).not.toHaveProperty('temperature');
         expect(body.max_tokens).toBeGreaterThan(1024);
         expect(Object.values(storedTokens()['claude-haiku-5-5'].input)).toEqual([11]);
+        expect(storedTokens()['claude-haiku-5-5'].provider).toBe('anthropic');
     });
 
     test('older models get no output_config', async () => {

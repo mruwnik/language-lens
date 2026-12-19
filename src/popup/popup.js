@@ -14,6 +14,7 @@ import { LLM_PROVIDERS } from "../lib/constants.js";
 import { loadTokenCounts, getDateKey, getMonthStartKey } from "../lib/tokenCounter.js";
 import { formatTooltip, getDisplayParts, speakWord } from "../lib/wordDisplay.js";
 import { debounce } from "../lib/utils.js";
+import { dailyUsage, formatCost, formatTokens } from "../lib/usage.js";
 
 export const MESSAGES = {
   REQUIRED_FIELDS: "English and translation are required!",
@@ -311,6 +312,9 @@ export const normalizeBaseUrl = (value) => {
   }
 };
 
+// Not toFixed: number inputs show its trailing zeros, e.g. "1.0000".
+const asMillions = (tokens) => String(Number((tokens / 1_000_000).toFixed(4)));
+
 async function initializeLlmSettings(elements, onModelChange) {
   const settings = await loadLlmSettings();
   elements.llmProvider.value = settings.llmProvider;
@@ -321,10 +325,10 @@ async function initializeLlmSettings(elements, onModelChange) {
     elements.LLMDetails.open = true;
   }
   if (settings.dailyTokenLimit) {
-    elements.dailyTokenLimit.value = (settings.dailyTokenLimit / 1_000_000).toFixed(4);
+    elements.dailyTokenLimit.value = asMillions(settings.dailyTokenLimit);
   }
   if (settings.monthlyTokenLimit) {
-    elements.monthlyTokenLimit.value = (settings.monthlyTokenLimit / 1_000_000).toFixed(4);
+    elements.monthlyTokenLimit.value = asMillions(settings.monthlyTokenLimit);
   }
   elements.domainMode.value = settings.domainMode;
   elements.domainList.value = settings.domainList.join("\n");
@@ -415,11 +419,6 @@ async function initializeLlmSettings(elements, onModelChange) {
 
 // ---- Token usage ----
 
-function formatTokenLimit(num) {
-  if (!num) return "0";
-  return (num / 1_000_000).toFixed(4) + "M";
-}
-
 function getLastNDays(n) {
   const today = new Date();
   return Array.from({ length: n }, (_, i) => {
@@ -454,42 +453,61 @@ async function updateLimitIndicators(todayTotal, monthTotal) {
       return;
     }
     const percentage = (used / limit) * 100;
-    indicatorEl.textContent = `${name}: ${Math.round(percentage)}%`;
+    indicatorEl.textContent = `${name} limit ${Math.round(percentage)}%`;
     indicatorEl.className = "limit-indicator " + getLimitClass(percentage);
     if (percentage >= 80) {
       const type = getLimitClass(percentage);
       alerts.push(el("div", { className: `limit-alert ${type}` },
         el("span", { className: "limit-alert-icon", textContent: type === "danger" ? "⚠️" : "⚡" }),
-        `${name} token usage: ${Math.round(percentage)}% of ${formatTokenLimit(limit)}`));
+        `${name} token usage: ${Math.round(percentage)}% of ${formatTokens(limit)}`));
     }
   });
   document.getElementById("limitAlerts").replaceChildren(...alerts);
 }
 
+let usageView = "cost";
+
 async function updateTokenHistogram(model, days = 7) {
   const histogram = document.querySelector(".token-histogram");
   if (!histogram || !model) return;
 
+  const counts = await loadTokenCounts();
+  const usage = dailyUsage(counts, getLastNDays(days), model);
+  const total = usage.reduce((t, day) => ({
+    input: t.input + day.input,
+    output: t.output + day.output,
+    cost: t.cost + day.cost,
+    unpriced: t.unpriced + day.unpriced,
+    estimated: t.estimated || day.estimated,
+  }), { input: 0, output: 0, cost: 0, unpriced: 0, estimated: false });
+  const tokens = total.input + total.output;
+  // Cost means nothing when no usage has a known price.
+  const view = usageView === "cost" && !(tokens && total.unpriced === tokens) ? "cost" : "tokens";
+
+  document.querySelectorAll("[data-usage-view]").forEach(button =>
+    button.setAttribute("aria-pressed", String(button.dataset.usageView === view)));
+  document.getElementById("usageTotals").textContent =
+    `${total.estimated ? "≈" : ""}${formatCost(total.cost)} · ${formatTokens(total.input)} in / ${formatTokens(total.output)} out`;
+  const notes = [];
+  if (usageView === "cost" && view === "tokens") notes.push("No known prices for these models, so showing tokens.");
+  else if (total.unpriced) notes.push(`${formatTokens(total.unpriced)} tokens from models without a known price aren't in the cost.`);
+  if (total.estimated) notes.push(`≈ Some usage was recorded without a model and is priced as ${model}.`);
+  document.getElementById("usageNote").textContent = notes.join("\n");
+  histogram.classList.toggle("cost-view", view === "cost");
+
   const tooltip = el("div", { className: "histogram-tooltip" });
   histogram.replaceChildren(tooltip);
-
-  const dates = getLastNDays(days);
-  const counts = await loadTokenCounts();
-  const modelData = counts[model] || { input: {}, output: {} };
-  const usage = dates.map((date) => ({
-    date,
-    input: modelData.input[date] || 0,
-    output: modelData.output[date] || 0,
-  }));
+  const height = (day) => (view === "cost" ? [day.cost, 0] : [day.input, day.output]);
   // The bars are stacked, so the tallest day's total fills the chart.
-  const maxTokens = Math.max(0, ...usage.map(({ input, output }) => input + output));
-  const barHeight = (tokens) => (maxTokens ? `${(tokens / maxTokens) * 150}px` : "0");
+  const max = Math.max(0, ...usage.map(day => height(day)[0] + height(day)[1]));
+  const barHeight = (value) => (max ? `${(value / max) * 150}px` : "0");
 
-  usage.forEach(({ date, input, output }) => {
-    const inputBar = el("div", { className: "histogram-bar input" });
+  usage.forEach((day) => {
+    const [first, second] = height(day);
+    const inputBar = el("div", { className: `histogram-bar ${view === "cost" ? "cost" : "input"}` });
     const outputBar = el("div", { className: "histogram-bar output" });
-    inputBar.style.height = barHeight(input);
-    outputBar.style.height = barHeight(output);
+    inputBar.style.height = barHeight(first);
+    outputBar.style.height = barHeight(second);
 
     [inputBar, outputBar].forEach((bar) => {
       bar.addEventListener("mouseover", (e) => {
@@ -497,7 +515,7 @@ async function updateTokenHistogram(model, days = 7) {
         tooltip.style.display = "block";
         tooltip.style.left = `${e.pageX - rect.left}px`;
         tooltip.style.top = `${e.pageY - rect.top - 30}px`;
-        tooltip.textContent = `${formatDate(date)}\nInput: ${formatTokenLimit(input)}\nOutput: ${formatTokenLimit(output)}`;
+        tooltip.textContent = `${formatDate(day.date)}\n${day.estimated ? "≈" : ""}${formatCost(day.cost)}\n${formatTokens(day.input)} in / ${formatTokens(day.output)} out`;
       });
       bar.addEventListener("mouseout", () => {
         tooltip.style.display = "none";
@@ -505,21 +523,15 @@ async function updateTokenHistogram(model, days = 7) {
     });
 
     histogram.append(el("div", { className: "histogram-day" },
-      outputBar, inputBar, el("div", { className: "histogram-label", textContent: formatDate(date) })));
+      outputBar, inputBar, el("div", { className: "histogram-label", textContent: formatDate(day.date) })));
   });
 
-  const sum = (rows) => rows.reduce((total, { input, output }) => total + input + output, 0);
-  document.getElementById("totalInput").textContent = formatTokenLimit(usage.reduce((t, u) => t + u.input, 0));
-  document.getElementById("totalOutput").textContent = formatTokenLimit(usage.reduce((t, u) => t + u.output, 0));
-
-  // The month total must not depend on the selected range.
-  const monthDays = getLastNDays(31).filter(date => date >= getMonthStartKey());
-  const monthTotal = sum(monthDays.map(date => ({
-    input: modelData.input[date] || 0,
-    output: modelData.output[date] || 0,
-  })));
-  const todayTotal = (modelData.input[getDateKey()] || 0) + (modelData.output[getDateKey()] || 0);
-  await updateLimitIndicators(todayTotal, monthTotal);
+  // Limits apply per model, and the month total must not depend on the selected range.
+  const modelData = counts[model] || { input: {}, output: {} };
+  const used = (date) => (modelData.input?.[date] || 0) + (modelData.output?.[date] || 0);
+  const monthTotal = getLastNDays(31).filter(date => date >= getMonthStartKey())
+    .reduce((t, date) => t + used(date), 0);
+  await updateLimitIndicators(used(getDateKey()), monthTotal);
 }
 
 // ---- Suggestions ----
@@ -798,5 +810,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Not awaited: the word list must not wait on a slow models endpoint.
   const showUsage = (model) => updateTokenHistogram(model, parseInt(elements.timeRange.value) || 7);
   elements.timeRange.addEventListener("change", () => showUsage(elements.llmModel.value));
+  document.querySelectorAll("[data-usage-view]").forEach(button => button.addEventListener("click", () => {
+    usageView = button.dataset.usageView;
+    showUsage(elements.llmModel.value);
+  }));
   initializeLlmSettings(elements, showUsage).then(showUsage);
 });
