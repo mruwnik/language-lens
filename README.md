@@ -79,6 +79,8 @@ language-plugin/
 └── dist/            # Built extension (generated)
 ```
 
+The icon PNGs in `public/icons/` are committed. To regenerate them from `icon.svg` (plus `warning-triangle.svg` for the `-warning`/`-danger` variants), run the old generator from history: `git show d8b7e86^:scripts/make-icons.js > scripts/make-icons.js && npm i --no-save sharp && node scripts/make-icons.js && rm scripts/make-icons.js`.
+
 ### Core Components
 
 - **Background Service**: Handles translation caching and LLM integration
