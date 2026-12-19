@@ -11,7 +11,7 @@ module.exports = {
     transform: {
         '^.+\\.js$': ['babel-jest', { configFile: './.babelrc' }]
     },
-    testPathIgnorePatterns: ['/node_modules/', '/dist/'],
+    testPathIgnorePatterns: ['/node_modules/', '/dist/', '/.claude/'],
     collectCoverage: true,
     coverageDirectory: 'coverage',
     coverageReporters: ['text', 'lcov'],
