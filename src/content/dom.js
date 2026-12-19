@@ -141,16 +141,26 @@ export const wordContext = el => {
 // Reading the tooltip takes this long; a brush past with the mouse isn't asking.
 export const ASK_HOVER_MS = 400;
 
-// The word under the mouse: {item, el, since, answered, ctx}.
+// The word under the mouse: {item, el, since, answered, ctx}. `since` is null until the pointer
+// really moves over it: scrolling brings words under a still pointer, and that isn't asking.
 let hovering = null;
+let lastPoint = null;
+let movedLast = false;
 
 /** Ends the current hover: held long enough and not answered in the tooltip, it was asking. */
 export const endHover = () => {
     const h = hovering;
     hovering = null;
     // A word re-rendered away mid-hover never got its mouseleave; the hover is unknowable.
-    if (h && h.el.isConnected && !h.answered && Date.now() - h.since >= ASK_HOVER_MS) h.ctx.onAsk(h.item);
+    if (h && h.since !== null && h.el.isConnected && !h.answered && Date.now() - h.since >= ASK_HOVER_MS) h.ctx.onAsk(h.item);
 };
+
+// Browsers send moves after a scroll with the pointer where it was; only a new place is moving.
+const pointerMoved = e => {
+    movedLast = !lastPoint || lastPoint.x !== e.clientX || lastPoint.y !== e.clientY;
+    lastPoint = { x: e.clientX, y: e.clientY };
+};
+if (typeof document !== 'undefined') document.addEventListener('pointermove', pointerMoved, { capture: true, passive: true });
 
 const answerButton = (className, label, title, onClick) => {
     const button = el('button', `language-lens-answer ${className}`, label);
@@ -179,6 +189,7 @@ const tooltip = (original, entry, shown, id, sentence, ctx) => {
     speak.addEventListener('click', e => {
         e.preventDefault();
         e.stopPropagation();
+        if (hovering) hovering.answered = true;
         ctx.onSpeak(id, shown.native);
     });
     item.appendChild(speak);
@@ -188,7 +199,7 @@ const tooltip = (original, entry, shown, id, sentence, ctx) => {
         if (shown.note) tip.appendChild(el('span', 'language-lens-note', shown.note));
     }
     const answers = el('span', 'language-lens-answers');
-    answers.appendChild(answerButton('language-lens-knew', '✓ knew it', 'I knew this word', () => ctx.onKnew(id)));
+    answers.appendChild(answerButton('language-lens-knew', '✓ got it', 'I knew this word', () => ctx.onKnew(id)));
     answers.appendChild(answerButton('language-lens-wrong', '✗ wrong here', 'The word doesn\'t fit this sentence: show it in English', () => {
         sentence.revert();
         ctx.onWrongHere(id, sentence.text, sentence.fromLlm);
@@ -214,7 +225,10 @@ const wordElement = (id, original, form, sentence, ctx) => {
     span.appendChild(tooltip(original, entry, { native: form.native, ruby: reading, note: form.note }, id, sentence, ctx));
     span.addEventListener('mouseenter', () => {
         endHover();
-        hovering = { item: id, el: span, since: Date.now(), answered: false, ctx };
+        hovering = { item: id, el: span, since: null, answered: false, ctx };
+    });
+    span.addEventListener('pointermove', () => {
+        if (hovering?.el === span && hovering.since === null && movedLast) hovering.since = Date.now();
     });
     span.addEventListener('mouseleave', () => {
         if (hovering?.el === span) endHover();

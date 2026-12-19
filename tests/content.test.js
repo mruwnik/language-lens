@@ -338,7 +338,13 @@ describe('DOM bookkeeping', () => {
     describe('hovering', () => {
         let c;
         let word;
-        const enter = () => word.dispatchEvent(new window.MouseEvent('mouseenter'));
+        let x = 0;
+        const move = (dx = 1) => word.dispatchEvent(new window.MouseEvent('pointermove', { bubbles: true, clientX: (x += dx), clientY: 5 }));
+        // The pointer comes over the word by moving.
+        const enter = () => {
+            word.dispatchEvent(new window.MouseEvent('mouseenter'));
+            move();
+        };
         const leave = () => word.dispatchEvent(new window.MouseEvent('mouseleave'));
         const click = cls => word.querySelector(cls).dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
         beforeEach(() => {
@@ -362,11 +368,36 @@ describe('DOM bookkeeping', () => {
             expect(c.onAsk).toHaveBeenCalledWith('eat');
         });
 
-        test('answering in the tooltip replaces asking; speaking records nothing', () => {
+        test('a word scrolled under a still pointer is not asking, until the pointer moves', () => {
+            word.dispatchEvent(new window.MouseEvent('mouseenter'));
+            move(0); // synthetic move after a scroll: same place
+            jest.advanceTimersByTime(2000);
+            leave();
+            expect(c.onAsk).not.toHaveBeenCalled();
+            word.dispatchEvent(new window.MouseEvent('mouseenter'));
+            jest.advanceTimersByTime(1000);
+            move();
+            jest.advanceTimersByTime(399);
+            leave();
+            expect(c.onAsk).not.toHaveBeenCalled(); // held 399ms since it armed
+            enter();
+            jest.advanceTimersByTime(400);
+            leave();
+            expect(c.onAsk).toHaveBeenCalledTimes(1);
+        });
+
+        test('speaking answers the hover', () => {
             enter();
             jest.advanceTimersByTime(2000);
             click('.language-lens-speak-icon');
             expect(c.onSpeak).toHaveBeenCalledWith('eat', '食べる');
+            leave();
+            expect(c.onAsk).not.toHaveBeenCalled();
+        });
+
+        test('answering in the tooltip replaces asking', () => {
+            enter();
+            jest.advanceTimersByTime(2000);
             click('.language-lens-knew');
             leave();
             expect(c.onKnew).toHaveBeenCalledWith('eat');
@@ -376,7 +407,7 @@ describe('DOM bookkeeping', () => {
 
         test('the answers are one compact row under the word', () => {
             const answers = [...word.querySelectorAll('.language-lens-answer')].map(b => b.textContent);
-            expect(answers).toEqual(['✓ knew it', '✗ wrong here']);
+            expect(answers).toEqual(['✓ got it', '✗ wrong here']);
             expect(word.querySelector('.language-lens-translation-item .language-lens-speak-icon')).not.toBeNull();
         });
 
