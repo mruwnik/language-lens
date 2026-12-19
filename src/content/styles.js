@@ -17,7 +17,7 @@ export const TOOLTIP_STYLES = `
     line-height: 1.4;
     min-width: 120px;
     box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-    z-index: 10000;
+    z-index: 2147483647;
     max-width: 300px;
     opacity: 0;
     visibility: hidden;
