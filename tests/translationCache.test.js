@@ -8,11 +8,12 @@ import {
     settlePending,
     CACHE_EXPIRY_MS,
 } from '../src/lib/translationCache.js';
+import { PROMPT_VERSION } from '../src/lib/rewrite.js';
 
 const candidates = [{ key: 'one', start: 4 }, { key: 'cat', start: 8 }];
 
 describe('rewriteKey', () => {
-    test('depends only on the sentence, its candidates and their words, the grammar level and language', () => {
+    test('depends only on the sentence, its candidates and their words, the grammar level, language, prompt and model', () => {
         const cat = (extra = {}) => ({ cat: [{ item: '猫', native: '猫', ...extra }] });
         const a = rewriteKey('I have one cat.', candidates, 0);
         expect(rewriteKey('I have one cat.', [...candidates].reverse(), 0)).toBe(a);
@@ -24,6 +25,9 @@ describe('rewriteKey', () => {
             .not.toBe(rewriteKey('I have one cat.', candidates, 0, cat({ ruby: 'びょう' })));
         expect(rewriteKey('I have one cat.', candidates, 0, cat({ gloss: 'a pet' }))).not.toBe(rewriteKey('I have one cat.', candidates, 0, cat()));
         expect(rewriteKey('I have one cat.', candidates, 0, cat(), 'ja')).not.toBe(rewriteKey('I have one cat.', candidates, 0, cat(), 'zh'));
+        expect(rewriteKey('I have one cat.', candidates, 0, cat(), 'ja', 'anthropic/claude-haiku-5-5'))
+            .not.toBe(rewriteKey('I have one cat.', candidates, 0, cat(), 'ja', 'anthropic/claude-sonnet-5-5'));
+        expect(a).toContain(String(PROMPT_VERSION));
     });
 
     test('a second word for a key, or one blocked in the sentence, changes it', () => {

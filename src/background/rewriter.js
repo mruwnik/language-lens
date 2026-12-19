@@ -208,7 +208,8 @@ export async function handleRewrite({ sentences, vocab, lang, grammarLevel }, ch
         done: new Promise(resolve => { finished = resolve; }),
         taskDone: () => --request.tasks || finished(),
     };
-    const keyed = sentences.map(s => ({ ...s, cacheKey: rewriteKey(s.text, s.candidates, level, vocab, lang) }));
+    const model = `${settings.llmProvider}/${settings.llmModel}`;
+    const keyed = sentences.map(s => ({ ...s, cacheKey: rewriteKey(s.text, s.candidates, level, vocab, lang, model) }));
 
     const cached = {};
     const waiting = [];

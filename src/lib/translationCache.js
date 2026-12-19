@@ -1,3 +1,5 @@
+import { PROMPT_VERSION } from './rewrite.js';
+
 export const CACHE_MAX_SIZE = 1000;
 export const CACHE_EXPIRY_MS = 5 * 24 * 60 * 60 * 1000;
 // One storage key per entry: every tab's storage.onChanged listener receives the changed
@@ -17,10 +19,11 @@ const makeHash = str => {
 /**
  * Identity of the LLM's rewrite of one sentence. Display variants are not part of it (rendering
  * is local), but the words offered for each candidate are, so editing a word doesn't serve stale
- * rewrites; so is the language, since ja and zh share strings like 学校.
- * `vocab`: key -> [{item, native, ruby?, gloss?}].
+ * rewrites; so are the language, since ja and zh share strings like 学校, and the prompt version
+ * and model, so changing either doesn't serve rewrites made under the old ones.
+ * `vocab`: key -> [{item, native, ruby?, gloss?}]; `model`: "provider/model".
  */
-export const rewriteKey = (text, candidates, grammarLevel, vocab = {}, lang) => {
+export const rewriteKey = (text, candidates, grammarLevel, vocab = {}, lang, model) => {
     const sig = candidates
         .map(c => {
             const options = (Object.hasOwn(vocab, c.key) ? vocab[c.key] : [])
@@ -30,7 +33,7 @@ export const rewriteKey = (text, candidates, grammarLevel, vocab = {}, lang) => 
         })
         .sort()
         .join(',');
-    return JSON.stringify([text, sig, grammarLevel, lang]);
+    return JSON.stringify([text, sig, grammarLevel, lang, PROMPT_VERSION, model]);
 };
 
 // Stored under a short hash; the full key is kept in the entry because pages choose the
