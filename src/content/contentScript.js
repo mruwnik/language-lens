@@ -1,3 +1,4 @@
+import '../lib/browser.js';
 import { TOOLTIP_STYLES } from './styles.js';
 import { NEAR_VIEWPORT_MARGIN } from '../lib/utils.js';
 import { buildMatcher } from '../lib/textProcessing.js';

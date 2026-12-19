@@ -1,3 +1,4 @@
+import '../lib/browser.js';
 import { loadLlmSettings } from '../lib/settings.js';
 import { getTokenUsage, getDateKey, getMonthStartKey } from '../lib/tokenCounter.js';
 import { loadCache } from '../lib/translationCache.js';

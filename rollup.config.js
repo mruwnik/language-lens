@@ -26,7 +26,7 @@ const createConfig = (input, output) => ({
       presets: [
         ['@babel/preset-env', {
           targets: {
-            firefox: '109'
+            firefox: '121', chrome: '121'
           },
           modules: false
         }]

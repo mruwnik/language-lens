@@ -29,9 +29,11 @@
     },
   
     "background": {
-      "scripts": ["background.js"],
-      "type": "module"
+      "service_worker": "background.js",
+      "scripts": ["background.js"]
     },
+
+    "minimum_chrome_version": "121",
   
     "content_scripts": [
       {
@@ -74,7 +76,7 @@
     "browser_specific_settings": {
       "gecko": {
         "id": "language-lens@example.com",
-        "strict_min_version": "112.0"
+        "strict_min_version": "121.0"
       }
     },
 

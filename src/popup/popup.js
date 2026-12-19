@@ -1,3 +1,4 @@
+import "../lib/browser.js";
 import { defaultDictionaries } from "../lib/defaultDictionaries.js";
 import { withDefaults } from "../lib/languageData.js";
 import {
