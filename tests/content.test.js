@@ -689,10 +689,22 @@ describe('sentences across inline markup', () => {
         expect(plan('<p>The <b>c</b>at sat.</p>').sentences).toEqual([]);
     });
 
-    test('inline code is part of the sentence but never replaced', () => {
-        const { sentences } = plan('<p>Call <code>eat()</code> when you eat.</p>');
-        expect(sentences[0].text).toBe('Call eat() when you eat.');
-        expect(sentences[0].candidates.map(c => c.start)).toEqual([20]);
+    test('inline code, keys and output are never sent: a placeholder holds their place', () => {
+        const { sentences, jobs } = plan('<p>I see the key <code>sk-proj-SECRET123</code> and eat <kbd>Ctrl</kbd> fish <samp>eat</samp>.</p>', ['eat', 'fish']);
+        expect(sentences[0].text).toBe('I see the key ⟨code⟩ and eat ⟨code⟩ fish ⟨code⟩.');
+        expect(sentences[0].candidates.map(c => c.surface)).toEqual(['eat', 'fish']);
+        renderJob(jobs[0], { [sentences[0].id]: [{ t: 'I see the key ⟨code⟩ and ' }, { w: 'eat', item: 'eat', native: '食べる', reading: '', c: 0 }, { t: ' ⟨code⟩ fish ⟨code⟩.' }] }, ctx({ words: lib }));
+        expect(visibleText(document.querySelector('p'))).toBe('I see the key sk-proj-SECRET123 and 食べる Ctrl fish eat.');
+    });
+
+    test.each([
+        ['an sr-only class', '<span class="sr-only">eat cats</span>'],
+        ['a visually-hidden class', '<span class="visually-hidden">eat cats</span>'],
+        ['clipping', '<span style="position:absolute;clip:rect(0 0 0 0);width:1px;height:1px;overflow:hidden">eat cats</span>'],
+        ['a one-pixel box', '<span style="position:absolute;width:1px;height:1px;overflow:hidden">eat cats</span>'],
+    ])('text hidden for screen readers only (%s) is never sent', (_, hidden) => {
+        const { sentences } = plan(`<p>I eat fish.${hidden}</p><div class="sr-only"><p>We eat cats.</p></div>`, ['eat', 'fish', 'cat']);
+        expect(sentences.map(s => s.text)).toEqual(['I eat fish.']);
     });
 
     test('"wrong here" puts every node of the sentence back and reports the sentence the matcher saw', () => {

@@ -25,13 +25,26 @@ const isElement = n => n?.nodeType === Node.ELEMENT_NODE;
 // runs through links and emphasis. jsdom reports '' for inline.
 const REPLACED = new Set(['BR', 'IMG', 'SVG', 'VIDEO', 'AUDIO', 'IFRAME', 'CANVAS', 'OBJECT', 'EMBED', 'PICTURE', 'MATH', 'BUTTON']);
 const inFlow = el => ['inline', '', 'contents'].includes(getComputedStyle(el).display) && !REPLACED.has(el.tagName.toUpperCase());
-// Inline code is read as part of its sentence, but never changed.
+// Inline code, keys and program output: never sent (they can be keys or tokens), but a
+// placeholder keeps the sentence readable, and the element is never changed.
 const OPAQUE = new Set(['CODE', 'KBD', 'SAMP']);
+export const CODE_PLACEHOLDER = '⟨code⟩';
+// Text only screen readers get: sr-only / visually-hidden patterns. Unseen, so never sent,
+// and a channel a page could hide instructions to the LLM in.
+const SR_ONLY = /(?:^|\s)(?:sr-only|visually-hidden|visuallyhidden|screen-reader-text|screenreader-only|a11y-hidden)(?:\s|$)/;
+const visuallyHidden = el => {
+    if (SR_ONLY.test(el.className?.baseVal ?? el.className ?? '')) return true;
+    const style = getComputedStyle(el);
+    if (style.position !== 'absolute' && style.position !== 'fixed') return false;
+    const clipped = /rect\(\s*0(px)?[\s,]+0(px)?[\s,]+0(px)?[\s,]+0(px)?\s*\)/.test(style.clip) || /inset\(\s*50%/.test(style.clipPath);
+    const tiny = parseFloat(style.width) <= 1 && parseFloat(style.height) <= 1;
+    return clipped || tiny;
+};
 // Footnote markers and exponents: noise in a sentence, and different on every page.
 const ASIDE = new Set(['SUP', 'SUB']);
 
 /**
- * The element's unprocessed inline text, as runs: text nodes (and strings, for inline code)
+ * The element's unprocessed inline text, as runs: text nodes (and a placeholder string, for inline code)
  * in reading order. Line breaks, blocks, hidden or replaced elements, our own output and
  * text already taken end a run.
  */
@@ -45,8 +58,8 @@ const ownRuns = el => {
             if (processed.has(n)) end();
             else runs.at(-1).push(n);
         } else if (isElement(n)) {
-            if (ASIDE.has(n.tagName)) return;
-            if (OPAQUE.has(n.tagName) && inFlow(n)) runs.at(-1).push(n.textContent);
+            if (ASIDE.has(n.tagName) || visuallyHidden(n)) return;
+            if (OPAQUE.has(n.tagName) && inFlow(n)) runs.at(-1).push(CODE_PLACEHOLDER);
             else if (skipElement(n) || !inFlow(n) || getComputedStyle(n).visibility === 'hidden') end();
             else walk(n);
         }
@@ -75,7 +88,7 @@ export const textHolders = root => {
             return;
         }
         // Hidden-but-laid-out elements would look in view while showing nothing.
-        if (style.visibility === 'hidden') return;
+        if (style.visibility === 'hidden' || visuallyHidden(el)) return;
         if (!inFlow(el) && ownRuns(el).length) holders.push(el);
         [...el.children].forEach(walk);
     };
