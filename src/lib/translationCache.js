@@ -1,7 +1,9 @@
-import { debounce } from './utils.js';
-
 export const CACHE_MAX_SIZE = 1000;
 export const CACHE_EXPIRY_MS = 5 * 24 * 60 * 60 * 1000;
+// One storage key per entry: every tab's storage.onChanged listener receives the changed
+// values, so writing the whole cache under one key would clone it into every tab each save.
+const PREFIX = 'rw:';
+const SAVE_DELAY_MS = 1000;
 
 const makeHash = str => {
     let hash = 0;
@@ -13,7 +15,7 @@ const makeHash = str => {
 };
 
 /**
- * Key for the LLM's rewrite of one sentence. Display variants are not part of it (rendering
+ * Identity of the LLM's rewrite of one sentence. Display variants are not part of it (rendering
  * is local), but each entry's translation is, so editing a word doesn't serve stale rewrites.
  */
 export const rewriteKey = (text, candidates, grammarLevel, vocab = {}) => {
@@ -21,52 +23,81 @@ export const rewriteKey = (text, candidates, grammarLevel, vocab = {}) => {
         .map(c => `${c.key.toLowerCase()}@${c.start}=${vocab[c.key]?.native ?? ''}/${vocab[c.key]?.ruby ?? ''}`)
         .sort()
         .join(',');
-    return `${makeHash(text)}:${makeHash(sig)}:${grammarLevel}`;
+    return JSON.stringify([text, sig, grammarLevel]);
 };
 
-let cache = {};
-const pending = new Map();
+// Stored under a short hash; the full key is kept in the entry because pages choose the
+// text, and the hash is easy to collide on purpose.
+const storageKey = key => PREFIX + makeHash(key);
 
-export async function loadCache() {
+const cache = new Map(); // storage key -> {key, segments, timestamp}
+const pending = new Map();
+const dirty = new Set();
+const evicted = new Set();
+let loading = null;
+
+const isValid = (entry, now) =>
+    typeof entry?.key === 'string' && Array.isArray(entry.segments) && now - entry.timestamp < CACHE_EXPIRY_MS;
+
+/** Loads once per background lifetime; callers await it before reading. */
+export const loadCache = () => (loading ??= (async () => {
     try {
-        const { translationCache } = await browser.storage.local.get('translationCache');
-        cache = translationCache ?? {};
+        const all = await browser.storage.local.get(null);
+        Object.entries(all).forEach(([k, entry]) => {
+            if (k.startsWith(PREFIX)) cache.set(k, entry);
+        });
+        if ('translationCache' in all) await browser.storage.local.remove('translationCache');
         cleanupCache();
     } catch (err) {
         console.error('Failed to load rewrite cache:', err);
-        cache = {};
     }
-}
+})());
 
-export const saveCache = debounce(async () => {
-    try {
-        await browser.storage.local.set({ translationCache: cache });
-    } catch (err) {
-        console.error('Failed to save rewrite cache:', err);
-    }
-}, 1000);
-
-const isValid = (entry, now) =>
-    Array.isArray(entry?.segments) && now - entry.timestamp < CACHE_EXPIRY_MS;
-
-export const cleanupCache = () => {
-    const now = Date.now();
-    const entries = Object.entries(cache)
-        .filter(([, entry]) => isValid(entry, now))
-        .sort((a, b) => b[1].timestamp - a[1].timestamp)
-        .slice(0, CACHE_MAX_SIZE);
-    if (entries.length < Object.keys(cache).length) {
-        cache = Object.fromEntries(entries);
-        saveCache();
-    }
+let saveTimer = null;
+const scheduleSave = () => {
+    saveTimer ??= setTimeout(async () => {
+        saveTimer = null;
+        const writes = Object.fromEntries([...dirty].filter(k => cache.has(k)).map(k => [k, cache.get(k)]));
+        const removals = [...evicted];
+        dirty.clear();
+        evicted.clear();
+        try {
+            if (removals.length) await browser.storage.local.remove(removals);
+            if (Object.keys(writes).length) await browser.storage.local.set(writes);
+        } catch (err) {
+            console.error('Failed to save rewrite cache:', err);
+        }
+    }, SAVE_DELAY_MS);
 };
 
-export const getRewrite = key => (isValid(cache[key], Date.now()) ? cache[key].segments : null);
+const evict = k => {
+    cache.delete(k);
+    dirty.delete(k);
+    evicted.add(k);
+};
+
+const cleanupCache = () => {
+    const now = Date.now();
+    [...cache].filter(([, entry]) => !isValid(entry, now)).forEach(([k]) => evict(k));
+    [...cache]
+        .sort((a, b) => b[1].timestamp - a[1].timestamp)
+        .slice(CACHE_MAX_SIZE)
+        .forEach(([k]) => evict(k));
+    if (evicted.size) scheduleSave();
+};
+
+export const getRewrite = key => {
+    const entry = cache.get(storageKey(key));
+    return isValid(entry, Date.now()) && entry.key === key ? entry.segments : null;
+};
 
 export const setRewrite = (key, segments) => {
-    cache[key] = { segments, timestamp: Date.now() };
-    if (Object.keys(cache).length > CACHE_MAX_SIZE) cleanupCache();
-    saveCache();
+    const k = storageKey(key);
+    cache.set(k, { key, segments, timestamp: Date.now() });
+    evicted.delete(k);
+    dirty.add(k);
+    if (cache.size > CACHE_MAX_SIZE) cleanupCache();
+    scheduleSave();
     settlePending(key, segments);
 };
 
@@ -75,11 +106,19 @@ export const claimPending = key => {
     if (pending.has(key)) return false;
     let resolve;
     const promise = new Promise(res => { resolve = res; });
-    pending.set(key, { promise, resolve });
+    pending.set(key, { promise, resolve, waited: false });
     return true;
 };
 
-export const getPending = key => pending.get(key)?.promise;
+export const getPending = key => {
+    const entry = pending.get(key);
+    if (!entry) return undefined;
+    entry.waited = true;
+    return entry.promise;
+};
+
+/** Whether a request other than the owner's is waiting for `key`. */
+export const hasWaiters = key => Boolean(pending.get(key)?.waited);
 
 /** `segments` of null means "no LLM rewrite, replace locally". */
 export const settlePending = (key, segments) => {

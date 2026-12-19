@@ -6,7 +6,6 @@ import {
     claimPending,
     getPending,
     settlePending,
-    loadCache,
     CACHE_EXPIRY_MS,
 } from '../src/lib/translationCache.js';
 
@@ -26,22 +25,52 @@ describe('rewriteKey', () => {
 });
 
 describe('decision cache', () => {
-    test('stores and expires decisions, ignoring legacy entries', async () => {
-        const now = Date.now();
-        browser.storage.local.get.mockResolvedValue({
-            translationCache: {
-                legacy: { text: 'old rewritten sentence', timestamp: now },
-                stale: { segments: [{ t: 'a' }], timestamp: now - CACHE_EXPIRY_MS - 1 },
-                fresh: { segments: [{ t: 'b' }], timestamp: now },
-            },
-        });
-        await loadCache();
-        expect(getRewrite('legacy')).toBeNull();
-        expect(getRewrite('stale')).toBeNull();
-        expect(getRewrite('fresh')).toEqual([{ t: 'b' }]);
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
 
-        setRewrite('k', [{ t: 'c' }]);
-        expect(getRewrite('k')).toEqual([{ t: 'c' }]);
+    const freshModule = () => {
+        let mod;
+        jest.isolateModules(() => { mod = require('../src/lib/translationCache.js'); });
+        return mod;
+    };
+
+    test('round-trips through storage, evicting stale entries and the legacy blob', async () => {
+        const key = rewriteKey('I eat.', [], 0);
+        const writer = freshModule();
+        writer.setRewrite(key, [{ t: 'b' }]);
+        await jest.advanceTimersByTimeAsync(1000);
+        const [written] = browser.storage.local.set.mock.calls[0];
+        const old = { key: rewriteKey('old', [], 0), segments: [{ t: 'a' }], timestamp: Date.now() - CACHE_EXPIRY_MS - 1 };
+        browser.storage.local.get.mockResolvedValue({ ja: { words: {} }, translationCache: {}, 'rw:old': old, ...written });
+
+        const reader = freshModule();
+        await reader.loadCache();
+        expect(browser.storage.local.get).toHaveBeenCalledWith(null);
+        expect(reader.getRewrite(key)).toEqual([{ t: 'b' }]);
+        expect(reader.getRewrite(old.key)).toBeNull();
+        expect(browser.storage.local.remove).toHaveBeenCalledWith('translationCache');
+        await jest.advanceTimersByTimeAsync(1000);
+        expect(browser.storage.local.remove).toHaveBeenCalledWith(['rw:old']);
+    });
+
+    test('writes only changed entries, under their own keys', async () => {
+        const key = rewriteKey('I eat.', [{ key: 'eat', start: 2 }], 0);
+        setRewrite(key, [{ t: 'c' }]);
+        expect(getRewrite(key)).toEqual([{ t: 'c' }]);
+        expect(browser.storage.local.set).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1000);
+        expect(browser.storage.local.set).toHaveBeenCalledTimes(1);
+        const [written] = browser.storage.local.set.mock.calls[0];
+        expect(Object.values(written)).toEqual([expect.objectContaining({ key, segments: [{ t: 'c' }] })]);
+        expect(Object.keys(written)[0]).toMatch(/^rw:/);
+    });
+
+    test('a colliding hash never serves another sentence', () => {
+        // 31·h + c: "Aa" and "BB" hash alike.
+        const a = rewriteKey('Aa', [], 0);
+        const b = rewriteKey('BB', [], 0);
+        setRewrite(a, [{ t: 'Aa' }]);
+        expect(getRewrite(b)).toBeNull();
     });
 });
 
