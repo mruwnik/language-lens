@@ -139,7 +139,19 @@ describe('the card', () => {
         expect(q('.grades').hidden).toBe(false);
     });
 
+    test('keys do nothing until the reader engages with the card, so space still scrolls', () => {
+        const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+        document.dispatchEvent(space);
+        press('2');
+        expect(space.defaultPrevented).toBe(false);
+        expect(q('.answer').hidden).toBe(true);
+        q('.show').dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+        press(' ');
+        expect(q('.answer').hidden).toBe(false);
+    });
+
     test('keys: space shows, 1 is again, 2 is good; the last answer says done and fades away', () => {
+        q('.card').dispatchEvent(new Event('pointerenter'));
         press('1');
         expect(answers).toEqual([]); // not before the answer is shown
         press(' ');

@@ -175,6 +175,8 @@ export const showReviewCard = (items, { settings = {}, onAnswer, onClose }) => {
     let index = 0;
     let revealed = false;
     let finished = false;
+    // Keys only once the reader has turned to the card: space must keep scrolling the page.
+    let engaged = false;
 
     const render = () => {
         const item = items[index];
@@ -224,7 +226,7 @@ export const showReviewCard = (items, { settings = {}, onAnswer, onClose }) => {
     };
 
     const onKey = e => {
-        if (isTyping(e.composedPath()[0]) || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (!engaged || isTyping(e.composedPath()[0]) || e.ctrlKey || e.metaKey || e.altKey) return;
         const action = { ' ': reveal, 1: () => grade('again'), 2: () => grade('good') }[e.key];
         if (!action) return;
         if (e.key === ' ' && revealed) return;
@@ -232,6 +234,7 @@ export const showReviewCard = (items, { settings = {}, onAnswer, onClose }) => {
         action();
     };
 
+    ['pointerenter', 'focusin', 'click'].forEach(type => card.addEventListener(type, () => { engaged = true; }));
     show.addEventListener('click', reveal);
     again.addEventListener('click', () => grade('again'));
     good.addEventListener('click', () => grade('good'));
