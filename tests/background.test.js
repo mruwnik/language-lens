@@ -1,8 +1,16 @@
 import { jest } from '@jest/globals';
 
 let mockRepairs = 0;
+let mockMigrations = 0;
 const mockCancelled = [];
-jest.mock('../src/lib/settings.js', () => ({ loadLlmSettings: jest.fn(), repairSavedModels: jest.fn(async () => { mockRepairs++; }) }));
+jest.mock('../src/lib/settings.js', () => ({
+    loadLlmSettings: jest.fn(),
+    repairSavedModels: jest.fn(async () => { mockRepairs++; }),
+    migrateSiteSettings: jest.fn(async () => { mockMigrations++; }),
+}));
+jest.mock('../src/background/sites.js', () => ({
+    handleSiteMessage: jest.fn((request, sender) => (request.type === 'SITE_DECISION' ? Promise.resolve({ ok: true, from: sender.url }) : undefined)),
+}));
 jest.mock('../src/background/rewriter.js', () => ({
     handleRewrite: jest.fn(async (payload, channel) => {
         channel.onCancel(ids => mockCancelled.push(ids ?? 'all'));
@@ -106,6 +114,11 @@ test('a language must look like a language code, and page messages are bounded',
     const huge = { type: 'MARK_BAD_REWRITE', lang: 'ja', item: '猫', sentence: 'x'.repeat(2e6) };
     await expect(sendMessage(huge, PAGE)).resolves.toEqual({ error: expect.stringMatching(/too large/) });
     expect(browser.storage.local.set).not.toHaveBeenCalled();
+});
+
+test('a page answers the site question; the answer goes with its sender, and the site settings migrate at start', async () => {
+    await expect(sendMessage({ type: 'SITE_DECISION', decision: 'yes' }, PAGE)).resolves.toEqual({ ok: true, from: PAGE.url });
+    expect(mockMigrations).toBe(1);
 });
 
 test('rewrite requests are checked like messages', async () => {

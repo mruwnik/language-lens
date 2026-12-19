@@ -1,5 +1,6 @@
 import '../lib/browser.js';
-import { loadLlmSettings, repairSavedModels } from '../lib/settings.js';
+import { loadLlmSettings, repairSavedModels, migrateSiteSettings } from '../lib/settings.js';
+import { handleSiteMessage } from './sites.js';
 import { spendingLimits } from '../lib/tokenCounter.js';
 import { loadCache } from '../lib/translationCache.js';
 import { handleRewrite, handleRequestNewWords, llmConfigured } from './rewriter.js';
@@ -56,7 +57,7 @@ async function updateExtensionIcon() {
   await browser.action.setTitle({ title });
 }
 
-const handleMessage = async request => {
+const handleMessage = async (request, sender) => {
     switch (request?.type) {
         case 'REQUEST_NEW_WORDS': {
             const result = await handleRequestNewWords(request.payload ?? {});
@@ -68,7 +69,7 @@ const handleMessage = async request => {
             await updateExtensionIcon();
             return {};
         default: {
-            const result = handleVocabMessage(request) ?? handleSyncMessage(request);
+            const result = handleVocabMessage(request) ?? handleSyncMessage(request) ?? handleSiteMessage(request, sender);
             if (result) return result;
             console.warn(`Unknown message type: ${request?.type}`);
             return {};
@@ -78,7 +79,8 @@ const handleMessage = async request => {
 
 // Pages' content scripts are less trusted than extension pages (a compromised renderer can
 // send anything), so they may only record what they showed.
-const PAGE_MESSAGES = new Set(['RECORD_SHOWN', 'RECORD_EVENTS', 'LEARN_READING', 'REVIEW_SLOT', 'MARK_BAD_REWRITE']);
+// SITE_DECISION takes its host from the sender, never the message (sites.js).
+const PAGE_MESSAGES = new Set(['RECORD_SHOWN', 'RECORD_EVENTS', 'LEARN_READING', 'REVIEW_SLOT', 'MARK_BAD_REWRITE', 'SITE_DECISION']);
 const MAX_PAGE_MESSAGE_CHARS = 1_000_000;
 const LANG = /^[a-z]{2,3}(-[A-Z]{2})?$/;
 const LANG_MESSAGES = new Set(['RECORD_SHOWN', 'RECORD_EVENTS', 'LEARN_READING', 'MARK_BAD_REWRITE', 'UPDATE_VOCAB']);
@@ -100,7 +102,7 @@ const refusal = (request, sender) => {
 browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     const refused = refusal(request, sender);
     if (refused) sendResponse({ error: refused });
-    else handleMessage(request).then(sendResponse, err => sendResponse({ error: err.message }));
+    else handleMessage(request, sender).then(sendResponse, err => sendResponse({ error: err.message }));
     return true;
 });
 
@@ -163,6 +165,6 @@ onEventsRecorded(onRecorded);
 ensureAlarm().catch(err => console.error('Could not schedule sync:', err));
 
 // Old installs can have a retired model saved, which would fail every request.
-Promise.all([loadCache(), repairSavedModels(), restoreBadge()])
+Promise.all([loadCache(), repairSavedModels(), restoreBadge(), migrateSiteSettings()])
     .then(updateExtensionIcon)
     .catch(err => console.error('Background initialisation failed:', err));

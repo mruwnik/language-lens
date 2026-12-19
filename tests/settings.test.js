@@ -9,7 +9,9 @@ import {
     pickDefaultModel,
     matchesUrlPattern,
     repairSavedModels,
-    shouldProcessDomain,
+    siteDecision,
+    loadSiteSettings,
+    migrateSiteSettings,
 } from '../src/lib/settings.js';
 
 let store;
@@ -59,6 +61,14 @@ describe('matchesUrlPattern', () => {
         ['www.x.com/home', 'https://X.com/', true],
         ['x.com', 'X.com', true],
         ['example.com/blog/post', 'https://example.com/blog/', true],
+        // Path patterns are anchored at the host; a bare path at the start of the path.
+        ['mybank.com/x/github.com/me', 'github.com/me', false],
+        ['github.com/me/repo', 'github.com/me', true],
+        ['github.com/meanwhile', 'github.com/me', false],
+        ['evil.net/x/blog', '/blog', false],
+        // Patterns typed in Unicode match the punycode hostname.
+        ['xn--bnk-qla.de/login', 'bänk.de', true],
+        ['www.xn--bnk-qla.de', '*.bänk.de', true],
     ])('%s vs %s => %s', (url, pattern, expected) => {
         expect(matchesUrlPattern(url, pattern)).toBe(expected);
     });
@@ -74,10 +84,9 @@ describe('loadLlmSettings', () => {
             monthlyCostLimit: 10,
             dailyUnpricedTokenLimit: 0,
             monthlyUnpricedTokenLimit: 0,
-            domainMode: 'blacklist',
-            domainList: [],
-            skipSensitiveDomains: true,
         });
+        // Site settings live apart (loadSiteSettings), so pages never load the keys.
+        expect(settings).not.toHaveProperty('domainMode');
     });
 
     test('anthropic defaults to claude-haiku-5-5 and suggestion model falls back to it', async () => {
@@ -264,38 +273,92 @@ describe('repairSavedModels', () => {
     });
 });
 
-describe('shouldProcessDomain', () => {
+const SITES = { domainMode: 'whitelist', domainList: ['lesswrong.com'], skipSensitiveDomains: true, sitePrompts: {} };
+const decide = (url, settings = {}) => siteDecision(url, { ...SITES, ...settings });
+
+describe('siteDecision', () => {
     test.each([
-        'mail.google.com/mail/u/0', 'outlook.office.com/mail', 'www.paypal.com/myaccount', 'onlinebanking.example.com',
-        'www.bankofamerica.com', 'vault.bitwarden.com', 'my.1password.com', 'mychart.hospital.org/login',
-        'accounts.google.com/signin', 'login.example.com', 'auth.example.org/x', 'localhost/admin',
-    ])('sensitive %s is skipped by default, even with no list', async url => {
-        expect(await shouldProcessDomain(url)).toBe(false);
+        'https://mail.google.com/mail/u/0', 'https://outlook.office.com/mail', 'https://www.paypal.com/myaccount',
+        'https://onlinebanking.example.com', 'https://www.bankofamerica.com', 'https://vault.bitwarden.com',
+        'https://my.1password.com', 'https://mychart.hospital.org/login', 'https://accounts.google.com/signin',
+        'https://login.example.com', 'https://auth.example.org/x', 'http://localhost/admin',
+        // From the audit: sent before.
+        'https://docs.google.com/document/d/1', 'https://myaccount.google.com', 'https://mail.yahoo.com', 'https://www.icloud.com/mail',
+        'https://app.slack.com/client', 'https://web.whatsapp.com', 'https://discord.com/channels/1', 'https://www.messenger.com',
+        'https://online.citi.com', 'https://www.americanexpress.com', 'https://www.schwab.com', 'https://www.fidelity.com',
+        'https://www.capitalone.com', 'https://www.ing.de', 'https://www.sparkasse.de', 'https://app.monzo.com', 'https://lastpass.com',
+        'https://signin.aws.amazon.com', 'https://console.aws.amazon.com', 'https://github.com/settings/tokens',
+        'https://platform.openai.com/api-keys', 'https://console.anthropic.com/settings/keys',
+        'https://sso.example.com', 'https://id.example.com', 'https://example.com/login', 'https://www.irs.gov', 'https://www.healthcare.gov',
+        'https://www.zocdoc.com', 'http://[::1]/', 'http://192.168.1.1', 'http://10.0.0.7/x', 'http://172.20.1.1', 'http://printer.local',
+        // A trailing dot is the same host.
+        'https://mail.google.com./mail',
+    ])('sensitive %s is skipped, also when the allowlist matches it broadly', url => {
+        expect(decide(url)).toBe('skip');
+        expect(decide(url, { domainList: ['*'] })).toBe('skip');
+        expect(decide(url, { domainMode: 'blacklist', domainList: [] })).toBe('skip');
     });
 
-    test.each(['en.wikipedia.org/wiki/Japan', 'news.ycombinator.com', 'docs.google.com/document', 'blog.example.com/login-tips'])(
-        'ordinary %s is processed', async url => {
-            expect(await shouldProcessDomain(url)).toBe(true);
+    test('an exact host the user listed runs, even when sensitive', () => {
+        expect(decide('https://mail.proton.me/inbox', { domainList: ['mail.proton.me'] })).toBe('process');
+        expect(decide('https://mail.proton.me/inbox', { domainList: ['proton.me'] })).toBe('skip');
+        expect(decide('https://login.example.com', { domainList: ['login.*'] })).toBe('skip');
+    });
+
+    test.each(['file:///home/me/statement.html', 'ftp://example.com/x', 'about:blank', 'chrome-extension://abc/popup.html'])(
+        'non-web %s is skipped', url => {
+            expect(decide(url, { domainList: ['*'] })).toBe('skip');
         });
 
-    test('blacklist mode keeps skipping sensitive sites alongside the user\'s list', async () => {
-        store = { domainMode: 'blacklist', domainList: ['example.net'] };
-        expect(await shouldProcessDomain('mail.google.com')).toBe(false);
-        expect(await shouldProcessDomain('example.net/a')).toBe(false);
-        expect(await shouldProcessDomain('wikipedia.org')).toBe(true);
+    test('allowlist: listed runs, a declined or ignored site is skipped, anything else asks', () => {
+        expect(decide('https://www.lesswrong.com/posts/x')).toBe('process');
+        expect(decide('https://blog.example.com/post', { sitePrompts: { 'blog.example.com': 'no' } })).toBe('skip');
+        expect(decide('https://blog.example.com/post', { sitePrompts: { 'blog.example.com': 'ignored' } })).toBe('skip');
+        expect(decide('https://blog.example.com/post')).toBe('ask');
+        expect(decide('https://BLOG.example.com./post')).toBe('ask');
     });
 
-    test('in whitelist mode a sensitive site runs only if the user listed it', async () => {
-        store = { domainMode: 'whitelist', domainList: ['mail.proton.me', 'login.*', 'example.com'] };
-        expect(await shouldProcessDomain('mail.proton.me/inbox')).toBe(true);
-        expect(await shouldProcessDomain('login.example.com')).toBe(true);
-        expect(await shouldProcessDomain('fastmail.com')).toBe(false);
-        expect(await shouldProcessDomain('example.com')).toBe(true);
-        expect(await shouldProcessDomain('other.org')).toBe(false);
+    test('blocklist: listed is skipped, anything else runs, nothing asks', () => {
+        const block = { domainMode: 'blacklist', domainList: ['example.net'] };
+        expect(decide('https://example.net/a', block)).toBe('skip');
+        expect(decide('https://en.wikipedia.org/wiki/Japan', block)).toBe('process');
     });
 
-    test('turning the defaults off processes sensitive sites again', async () => {
-        store = { skipSensitiveDomains: false };
-        expect(await shouldProcessDomain('mail.google.com')).toBe(true);
+    test('turning the sensitive defaults off', () => {
+        expect(decide('https://mail.google.com', { domainMode: 'blacklist', domainList: [], skipSensitiveDomains: false })).toBe('process');
+        expect(decide('file:///x.html', { domainMode: 'blacklist', domainList: [], skipSensitiveDomains: false })).toBe('skip');
+    });
+});
+
+describe('site settings', () => {
+    test('a new install allows LessWrong and asks elsewhere', async () => {
+        store = {};
+        expect(await loadSiteSettings()).toEqual(SITES);
+    });
+
+    test('only the site fields are read, never keys', async () => {
+        store = { openaiApiKey: 'secret' };
+        await loadSiteSettings();
+        browser.storage.local.get.mock.calls.forEach(([keys]) => expect(keys).not.toContain('openaiApiKey'));
+    });
+
+    test('an old blocklist install moves to the allowlist; its plain hosts are remembered as declined', async () => {
+        store = { domainMode: 'blacklist', domainList: ['example.net', 'https://www.Foo.com/', '*.ads.*', 'news.com/sport'] };
+        await migrateSiteSettings();
+        expect(store).toMatchObject({
+            domainMode: 'whitelist',
+            domainList: ['lesswrong.com'],
+            sitePrompts: { 'example.net': 'no', 'www.foo.com': 'no' },
+            siteSettingsVersion: 1,
+        });
+    });
+
+    test('an old allowlist install keeps its sites and gains LessWrong; migrating twice changes nothing', async () => {
+        store = { domainMode: 'whitelist', domainList: ['example.org'] };
+        await migrateSiteSettings();
+        expect(store.domainList).toEqual(['example.org', 'lesswrong.com']);
+        store.domainMode = 'blacklist';
+        await migrateSiteSettings();
+        expect(store.domainMode).toBe('blacklist');
     });
 });

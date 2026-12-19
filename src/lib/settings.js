@@ -31,9 +31,6 @@ export async function loadLlmSettings() {
     'monthlyCostLimit',
     'dailyUnpricedTokenLimit',
     'monthlyUnpricedTokenLimit',
-    'domainMode',
-    'domainList',
-    'skipSensitiveDomains'
   ]);
   const llmProvider = data.llmProvider || DEFAULT_PROVIDER;
   const llmModel = data.llmModel || DEFAULT_MODELS[llmProvider];
@@ -49,10 +46,54 @@ export async function loadLlmSettings() {
     // Tokens, for models with no known price.
     dailyUnpricedTokenLimit: data.dailyUnpricedTokenLimit || 0,
     monthlyUnpricedTokenLimit: data.monthlyUnpricedTokenLimit || 0,
-    domainMode: data.domainMode || 'blacklist',
-    domainList: data.domainList || [],
-    skipSensitiveDomains: data.skipSensitiveDomains ?? true
   };
+}
+
+// Text goes to an LLM only on sites the user allowed; others get asked once.
+export const DEFAULT_ALLOWED_SITES = ['lesswrong.com'];
+const SITE_FIELDS = ['domainMode', 'domainList', 'skipSensitiveDomains', 'sitePrompts'];
+
+/** What decides where Language Lens runs: no keys, so it is safe to read in pages. */
+export async function loadSiteSettings() {
+  const data = await browser.storage.local.get(SITE_FIELDS);
+  return {
+    domainMode: data.domainMode || 'whitelist',
+    domainList: data.domainList || DEFAULT_ALLOWED_SITES,
+    skipSensitiveDomains: data.skipSensitiveDomains ?? true,
+    // host -> 'no' (declined) | 'ignored' (the question went unanswered)
+    sitePrompts: data.sitePrompts || {},
+  };
+}
+
+/** The storage updates that turn Language Lens on or off for exactly this host. */
+export function setSiteEnabled({ domainMode, domainList, sitePrompts }, host, on) {
+  const others = domainList.filter(pattern => normalHost(pattern.replace(/^[a-z]+:\/\//i, '').replace(/\/+$/, '')) !== host);
+  if (domainMode === 'blacklist') return { domainList: on ? others : [...others, host] };
+  const prompts = { ...sitePrompts };
+  delete prompts[host];
+  return on ? { domainList: [...others, host], sitePrompts: prompts } : { domainList: others, sitePrompts: { ...prompts, [host]: 'no' } };
+}
+
+const SITE_SETTINGS_VERSION = 1;
+
+/**
+ * Moves installs from before the allowlist onto it once. A blocklist's plain hosts are kept as
+ * declined sites; its wildcard and path patterns have no equivalent and are dropped.
+ */
+export async function migrateSiteSettings() {
+  const data = await browser.storage.local.get([...SITE_FIELDS, 'siteSettingsVersion']);
+  if (data.siteSettingsVersion >= SITE_SETTINGS_VERSION) return;
+  const list = data.domainList ?? [];
+  const sitePrompts = { ...data.sitePrompts };
+  let domainList = [...DEFAULT_ALLOWED_SITES];
+  if (data.domainMode === 'whitelist') {
+    domainList = [...new Set([...list, ...DEFAULT_ALLOWED_SITES])];
+  } else {
+    list.map(p => p.trim().replace(/^[a-z]+:\/\//i, '').replace(/\/+$/, '').toLowerCase())
+      .filter(p => p && !/[*/]/.test(p))
+      .forEach(host => { sitePrompts[normalHost(host)] = 'no'; });
+  }
+  await browser.storage.local.set({ domainMode: 'whitelist', domainList, sitePrompts, siteSettingsVersion: SITE_SETTINGS_VERSION });
 }
 
 /**
@@ -193,27 +234,64 @@ export async function getAvailableModels(provider, { apiKey, baseUrl = DEFAULT_O
   }
 }
 
+/** Lowercase, punycode, no trailing dot: how `location.hostname` gives it. Wildcards survive. */
+export function normalHost(host) {
+  const bare = host.trim().toLowerCase().replace(/\.+$/, '');
+  try {
+    return new URL(`http://${bare}`).hostname.replace(/\.+$/, '');
+  } catch {
+    return bare;
+  }
+}
+
+const toRegex = s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*?');
+
 /**
  * `url` is host/path. A pattern without a path matches that host and its subdomains; one with a
- * path matches anywhere in the URL. `*` is the only wildcard.
+ * path matches from the host on, up to a path boundary; one that starts with `/` matches the
+ * start of the path. `*` is the only wildcard.
  */
 export function matchesUrlPattern(url, pattern) {
   // Patterns are often pasted from the address bar: `https://X.com/`.
   const bare = pattern.trim().replace(/^[a-z]+:\/\//i, '').replace(/\/+$/, '');
-  const regex = bare
-    .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*/g, '.*?');
-  if (bare.includes('/')) return new RegExp(regex, 'i').test(url);
-  return new RegExp(`^(.*\\.)?${regex}$`, 'i').test(url.split('/')[0]);
+  const slash = bare.indexOf('/');
+  const host = slash < 0 ? bare : bare.slice(0, slash);
+  const path = slash < 0 ? '' : bare.slice(slash);
+  const hostRegex = host ? `(?:[^/]*\\.)?${toRegex(normalHost(host))}` : '[^/]*';
+  if (!path) return new RegExp(`^${hostRegex}$`, 'i').test(url.split('/')[0]);
+  const end = path.endsWith('*') ? '' : '(?:[/?#]|$)';
+  return new RegExp(`^${hostRegex}${toRegex(path)}${end}`, 'i').test(url);
 }
 
-export async function shouldProcessDomain(url) {
-  const { domainMode, domainList = [], skipSensitiveDomains } = await loadLlmSettings();
-  const listed = domainList.some(pattern => matchesUrlPattern(url, pattern));
-  const whitelisted = domainMode === 'whitelist' && listed;
-  if (skipSensitiveDomains && !whitelisted && SENSITIVE_DOMAINS.some(pattern => matchesUrlPattern(url, pattern))) {
-    return false;
+const PRIVATE_IPV4 = /^(?:127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|0\.)/;
+const PRIVATE_NAMES = /(?:^|\.)(?:localhost|local|internal|lan|home\.arpa)$/;
+// Loopback, link-local and unique-local IPv6, with or without brackets.
+const PRIVATE_IPV6 = /^\[?(?:::1|f[cd][0-9a-f]{2}:|fe80:)/i;
+const isPrivateHost = host => PRIVATE_IPV4.test(host) || PRIVATE_NAMES.test(host) || PRIVATE_IPV6.test(host);
+
+/**
+ * Where Language Lens may send page text: 'process', 'skip', or (allowlist mode, a site never
+ * decided) 'ask'. Sensitive sites are skipped even when a wildcard or parent domain on the
+ * allowlist covers them; only the exact host, listed by the user, opens one.
+ */
+export function siteDecision(href, { domainMode, domainList = [], skipSensitiveDomains, sitePrompts = {} }) {
+  let parsed;
+  try {
+    parsed = new URL(href);
+  } catch {
+    return 'skip';
   }
-  if (domainList.length === 0) return true;
-  return domainMode === 'whitelist' ? listed : !listed;
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return 'skip';
+  const host = normalHost(parsed.hostname);
+  if (!host) return 'skip';
+  const url = `${host}${parsed.pathname === '/' ? '' : parsed.pathname}`;
+  const listed = domainList.some(pattern => matchesUrlPattern(url, pattern));
+  const allowlist = domainMode !== 'blacklist';
+  const listedExactly = allowlist && domainList.some(pattern => normalHost(pattern.replace(/^[a-z]+:\/\//i, '').replace(/\/+$/, '')) === host);
+  if (skipSensitiveDomains && !listedExactly && (isPrivateHost(host) || SENSITIVE_DOMAINS.some(pattern => matchesUrlPattern(url, pattern)))) {
+    return 'skip';
+  }
+  if (!allowlist) return listed ? 'skip' : 'process';
+  if (listed) return 'process';
+  return sitePrompts[host] ? 'skip' : 'ask';
 }

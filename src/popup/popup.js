@@ -7,9 +7,11 @@ import {
   getAvailableModels,
   chooseModels,
   loadLlmSettings,
+  loadSiteSettings,
   saveLlmSettings,
   loadKey
 } from "../lib/settings.js";
+import { initSiteSwitch } from "./siteSwitch.js";
 import { LLM_PROVIDERS, MODEL_PRICES, SENSITIVE_DOMAINS } from "../lib/constants.js";
 import { loadTokenCounts, spendingLimits, formatLimitAmount, getDateKey } from "../lib/tokenCounter.js";
 import { formatTooltip, getDisplayParts, rubySegments, speakWord } from "../lib/wordDisplay.js";
@@ -319,12 +321,13 @@ async function initializeLlmSettings(elements, onModelChange) {
   elements.monthlyCostLimit.value = settings.monthlyCostLimit || "";
   elements.dailyUnpricedTokenLimit.value = asMillions(settings.dailyUnpricedTokenLimit);
   elements.monthlyUnpricedTokenLimit.value = asMillions(settings.monthlyUnpricedTokenLimit);
-  elements.domainMode.value = settings.domainMode;
-  elements.skipSensitiveDomains.checked = settings.skipSensitiveDomains;
+  const sites = await loadSiteSettings();
+  elements.domainMode.value = sites.domainMode;
+  elements.skipSensitiveDomains.checked = sites.skipSensitiveDomains;
   document.getElementById("sensitiveDomainsSummary").textContent = `Always skipped by default (${SENSITIVE_DOMAINS.length})`;
   document.getElementById("sensitiveDomainList").replaceChildren(
     ...SENSITIVE_DOMAINS.map(pattern => el("li", { textContent: pattern })));
-  elements.domainList.value = settings.domainList.join("\n");
+  elements.domainList.value = sites.domainList.join("\n");
 
   const currentProvider = () => elements.llmProvider.value;
 
@@ -766,6 +769,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const { lastLanguage } = await browser.storage.local.get("lastLanguage");
   let currentLang = lastLanguage || "ja";
 
+  initSiteSwitch(document.getElementById("siteSwitch")).catch(err => console.error("Site switch failed:", err));
   const showDeck = await initSyncSettings();
   const switchLanguage = async (lang) => {
     currentLang = lang;

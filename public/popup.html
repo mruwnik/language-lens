@@ -23,6 +23,7 @@
     </select>
   </header>
 
+  <div id="siteSwitch" class="card site-switch"></div>
   <div id="limitAlerts" class="limit-alerts"></div>
   <div id="status" class="status" role="status" aria-live="polite"></div>
   <div id="llmStatus" class="status llm-status" role="alert" hidden></div>
@@ -163,15 +164,15 @@
       <div class="setting-group">
         <label for="domainMode">Filter mode</label>
         <select id="domainMode" class="setting-select">
-          <option value="blacklist">Blacklist (block listed URLs)</option>
-          <option value="whitelist">Whitelist (only allow listed URLs)</option>
+          <option value="whitelist">Allowlist (only listed sites; others ask once)</option>
+          <option value="blacklist">Blocklist (every site except listed ones)</option>
         </select>
       </div>
 
       <div class="setting-group">
         <label for="domainList">URL list</label>
         <textarea id="domainList" class="setting-textarea" rows="4" placeholder="example.com&#10;*.example.org&#10;example.com/blog/*"></textarea>
-        <span class="setting-help pre-line">One URL pattern per line; * is a wildcard.&#10;example.com matches the whole domain, *.example.org all subdomains, example.com/blog/* all blog pages.&#10;Sensitive sites below are skipped in either mode unless you whitelist them.</span>
+        <span class="setting-help pre-line">One URL pattern per line; * is a wildcard.&#10;example.com matches the whole domain, *.example.org all subdomains, example.com/blog/* all blog pages.&#10;Sensitive sites below are skipped in either mode, unless you list their exact host (mail.example.com, not example.com or *).</span>
       </div>
 
       <label class="check-row">

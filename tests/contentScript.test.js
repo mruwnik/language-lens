@@ -1,13 +1,21 @@
 import { jest } from '@jest/globals';
+import { trustedClick } from './trusted.js';
 
-jest.mock('../src/lib/settings.js', () => ({ shouldProcessDomain: jest.fn(async () => true) }));
+// What siteDecision says for a URL; 'process' unless a test says otherwise.
+let mockSite;
+jest.mock('../src/lib/settings.js', () => ({
+    ...jest.requireActual('../src/lib/settings.js'),
+    loadSiteSettings: async () => ({}),
+    siteDecision: url => mockSite(url),
+}));
 
 const advance = ms => jest.advanceTimersByTimeAsync(ms);
 // Long enough for a dwell, the request coalescing and a reply.
 const settle = () => advance(1000);
 
 let storage;
-let storageListener;
+let storageListeners;
+const storageListener = (changes, area) => Promise.all(storageListeners.map(fn => fn(changes, area)));
 let ports;
 let reply;
 let observed;
@@ -43,6 +51,8 @@ beforeEach(() => {
         ja: { settings: {}, words: { eat: { native: '食べる', ruby: 'たべる', useKanji: true }, fish: { native: '魚' } } },
     };
     ports = [];
+    storageListeners = [];
+    mockSite = () => 'process';
     observed = new Map();
     far = new Set();
     ratio = undefined;
@@ -68,7 +78,7 @@ beforeEach(() => {
                 get: jest.fn(async keys => Object.fromEntries([].concat(keys).filter(k => k in storage).map(k => [k, storage[k]]))),
                 set: jest.fn(),
             },
-            onChanged: { addListener: fn => { storageListener = fn; } },
+            onChanged: { addListener: fn => { storageListeners.push(fn); } },
         },
         runtime: {
             sendMessage: jest.fn(async () => ({})),
@@ -398,3 +408,105 @@ test('on-screen sentences are marked so they go first', async () => {
     const sentences = requests()[0].payload.sentences;
     expect(sentences.map(s => [s.text, s.visible])).toEqual([['I eat.', true], ['We eat fish.', false]]);
 });
+
+describe('sites not yet decided', () => {
+    const ARTICLE = `<article><p>${Array.from({ length: 150 }, () => 'I eat fish').join(', ')}.</p></article>`;
+    let shadow;
+    beforeEach(() => {
+        mockSite = () => 'ask';
+        const attach = Element.prototype.attachShadow;
+        jest.spyOn(Element.prototype, 'attachShadow').mockImplementation(function (init) {
+            shadow = attach.call(this, init);
+            return shadow;
+        });
+    });
+    afterEach(() => jest.restoreAllMocks());
+    const button = label => [...shadow.querySelectorAll('button')].find(b => b.textContent === label);
+    const decisions = () => browser.runtime.sendMessage.mock.calls.map(([m]) => m).filter(m => m.type === 'SITE_DECISION');
+
+    test('nothing is sent while the question is open; yes starts without a reload', async () => {
+        document.body.innerHTML = ARTICLE;
+        await start();
+        expect(ports).toEqual([]);
+        expect(shadow.textContent).toContain('Language Lens on localhost?');
+        trustedClick(button('Yes'));
+        expect(decisions()).toEqual([{ type: 'SITE_DECISION', decision: 'yes' }]);
+        mockSite = () => 'process';
+        await storageListener({ domainList: { newValue: ['localhost'] } }, 'local');
+        await settle();
+        expect(requestedTexts().length).toBeGreaterThan(0);
+        expect(visible(document.querySelector('p'))).toContain('食べる');
+    });
+
+    test('not here is remembered and nothing is sent', async () => {
+        document.body.innerHTML = ARTICLE;
+        await start();
+        trustedClick(button('Not here'));
+        expect(decisions()).toEqual([{ type: 'SITE_DECISION', decision: 'no' }]);
+        await settle();
+        expect(ports).toEqual([]);
+    });
+
+    test('a page\'s own click answers nothing', async () => {
+        document.body.innerHTML = ARTICLE;
+        await start();
+        button('Yes').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        expect(decisions()).toEqual([]);
+    });
+
+    test('a question left open counts as ignored when the page goes', async () => {
+        document.body.innerHTML = ARTICLE;
+        await start();
+        window.dispatchEvent(new Event('pagehide'));
+        // Earlier tests' scripts still listen on this window, so only the kind is checked.
+        expect(decisions().length).toBeGreaterThan(0);
+        expect(decisions().every(d => d.decision === 'ignored')).toBe(true);
+    });
+
+    test('not asked on pages that are not reading material, or have a password field', async () => {
+        document.body.innerHTML = '<p>I eat fish.</p>';
+        await start();
+        expect(Element.prototype.attachShadow).not.toHaveBeenCalled();
+        document.body.innerHTML = `${ARTICLE}<input type="password">`;
+        await start();
+        expect(Element.prototype.attachShadow).not.toHaveBeenCalled();
+    });
+});
+
+describe('pages that change under us', () => {
+    test('a password field on the page stops everything and puts the page back', async () => {
+        document.body.innerHTML = '<p>I eat fish.</p>';
+        await start();
+        const p = document.querySelector('p');
+        expect(visible(p)).toBe('I 食べる 魚.');
+        document.body.appendChild(document.createElement('input')).type = 'password';
+        await settle();
+        expect(visible(p)).toBe('I eat fish.');
+        document.body.appendChild(document.createElement('p')).textContent = 'We eat fish.';
+        await settle();
+        expect(requestedTexts()).not.toContain('We eat fish.');
+    });
+
+    test('a page with a password field from the start is never sent', async () => {
+        document.body.innerHTML = '<p>I eat fish.</p><input type="password">';
+        await start();
+        expect(ports).toEqual([]);
+    });
+
+    test('moving within a single-page app to a skipped path stops; back to an allowed one starts again', async () => {
+        mockSite = url => (url.includes('/inbox') ? 'skip' : 'process');
+        document.body.innerHTML = '<p>I eat fish.</p>';
+        await start();
+        const p = document.querySelector('p');
+        expect(visible(p)).toBe('I 食べる 魚.');
+        history.pushState({}, '', '/inbox');
+        document.body.appendChild(document.createElement('div'));
+        await settle();
+        expect(visible(p)).toBe('I eat fish.');
+        history.pushState({}, '', '/');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        await settle();
+        expect(visible(p)).toBe('I 食べる 魚.');
+    });
+});
+
