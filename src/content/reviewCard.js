@@ -86,8 +86,9 @@ const STYLES = `
 .title { flex: 1; }
 .close { all: unset; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px; color: #888; }
 .close:hover { color: #222; }
-.word { font-size: 32px; text-align: center; margin: 10px 0 8px; }
+.word { font-size: 32px; text-align: center; margin: 10px 0 8px; white-space: nowrap; }
 .word rt { font-size: 0.45em; color: #555; }
+.word ruby { ruby-align: center; }
 .answer { text-align: center; margin-bottom: 8px; }
 .gloss { font-weight: 600; }
 .note { color: #666; font-size: 12px; }

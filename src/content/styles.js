@@ -65,6 +65,11 @@ export const TOOLTIP_STYLES = `
     color: #222;
     font-size: 28px;
     line-height: 1.6;
+    white-space: nowrap;
+}
+/* Kanji stay together under a longer reading instead of spreading to its width. */
+.language-lens-word ruby {
+    ruby-align: center;
 }
 .language-lens-translation-reading rt {
     font-size: 0.5em;
