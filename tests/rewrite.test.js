@@ -54,6 +54,32 @@ describe('prompt', () => {
         expect(rewriteSystemPrompt(7)).toBe(rewriteSystemPrompt(0));
     });
 
+    // The model copies these, so each must be a rewrite the validator accepts.
+    test('worked examples pass validation, including a negated form', () => {
+        const prompt = rewriteSystemPrompt(0);
+        const exampleVocab = Object.fromEntries(
+            [...prompt.matchAll(/(\w+) = (\S+) \((\S+)\)/g)].map(([, key, native, ruby]) => [key, { native, ruby }])
+        );
+        const examples = [...prompt.matchAll(/^(s\d+): (.+)\n(\{.+\})$/gm)].map(([, id, marked, json]) => {
+            const candidates = [];
+            let text = '';
+            let pos = 0;
+            for (const m of marked.matchAll(/\{\d+:([^|]+)\|([^}]+)\}/g)) {
+                text += marked.slice(pos, m.index);
+                candidates.push({ key: m[2], start: text.length, end: text.length + m[1].length, surface: m[1] });
+                text += m[1];
+                pos = m.index + m[0].length;
+            }
+            return { sentence: { id, text: text + marked.slice(pos), candidates }, json };
+        });
+        expect(examples.length).toBeGreaterThanOrEqual(4);
+        examples.forEach(({ sentence, json }) => {
+            const parsed = parseRewrites(`{"sentences": [${json}]}`, [sentence], 0, exampleVocab, 'ja');
+            expect(parsed[sentence.id]).toEqual(JSON.parse(json).segments);
+        });
+        expect(examples.some(({ json }) => /ない"/.test(json))).toBe(true);
+    });
+
     test('schema has closed objects for every segment kind', () => {
         const kinds = REWRITE_SCHEMA.properties.sentences.items.properties.segments.items.anyOf;
         expect(kinds.map(k => k.required)).toEqual([['t'], ['w', 'native', 'reading'], ['g']]);

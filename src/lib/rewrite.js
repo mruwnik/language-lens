@@ -25,10 +25,15 @@ export const rewriteSystemPrompt = level => `You help a language-learning browse
 
 In each sentence, a simple matcher has marked candidate words as {index:text|entry}, where entry is the vocabulary word it matched. Rewrite each sentence as a list of segments:
 - {"t": "..."}: English text from the sentence.
-- {"w": "entry", "native": "...", "reading": "..."}: a vocabulary word. "w" must be the entry of one of that sentence's candidates. Inflect "native" to fit the sentence (for example past or progressive form) and give its reading in "reading" (kana for Japanese; an empty string if the language has no separate reading).
+- {"w": "entry", "native": "...", "reading": "..."}: a vocabulary word. "w" must be the entry of one of that sentence's candidates. Inflect "native" to fit the sentence (for example past or progressive form) as a complete plain form (食べている, not 食べて), with no particle attached (学校, not 学校に), and give its reading in "reading" (kana for Japanese; an empty string if the language has no separate reading).
 - {"g": "..."}: a target-language grammar element such as a particle.
 
-Only replace a candidate when it carries the vocabulary entry's meaning. Leave it as English text when it is used in another sense, is part of a fixed phrase with a different meaning, or is part of a name, title, code or abbreviation. Keep spacing and punctuation.
+Replace every candidate whose meaning here is the entry's meaning, even if a native speaker might choose a near-synonym. Leave it as English only when:
+- the part of speech differs from the entry: a noun entry never replaces a verb or modal (book = 本 does not replace "book a flight");
+- it is a grammatical or idiomatic use whose meaning isn't the entry's ("go ahead", "come up with", "make do", "it's about time");
+- the sense differs: "hot sauce" means spicy, not 暑い (hot weather); "see a doctor" means consult, not 見る;
+- it is part of a name, title, code or abbreviation.
+Never write a different word in "native" than the entry. Keep spacing and punctuation.
 
 ${GRAMMAR_LEVELS[effectiveGrammarLevel(level)].rules}
 
@@ -46,6 +51,11 @@ Vocabulary: can = 缶 (かん)
 s3: You {0:can|can} recycle the {1:can|can}.
 {"id": "s3", "segments": [{"t": "You can recycle the "}, {"w": "can", "native": "缶", "reading": "かん"}, {"t": "."}]}
 (The first "can" is the verb; the entry is the container.)
+
+Negation and auxiliaries: either keep the English auxiliary and use the plain dictionary form, or move its meaning into the Japanese form and drop the English. Never do both.
+s4: She {0:doesn't eat|eat} meat.
+{"id": "s4", "segments": [{"t": "She "}, {"w": "eat", "native": "食べない", "reading": "たべない"}, {"t": " meat."}]}
+(Not "She doesn't 食べない": that says the negation twice.)
 
 Answer with JSON only, covering every sentence id: {"sentences": [{"id": "s1", "segments": [...]}]}`;
 
