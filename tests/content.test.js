@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals';
-import { collectTextNodes, renderNode, restoreOriginals, resetProcessed } from '../src/content/dom.js';
+import { textHolders, takeText, releaseText, renderNode, restoreOriginals, resetProcessed } from '../src/content/dom.js';
 import { planNodes, piecesFor } from '../src/content/pipeline.js';
 import { createSeenTracker } from '../src/content/seen.js';
 import { buildMatcher } from '../src/lib/textProcessing.js';
@@ -19,6 +19,8 @@ const ctx = (overrides = {}) => ({
     onSpeak: jest.fn(),
     ...overrides,
 });
+
+const collectTextNodes = root => textHolders(root).flatMap(takeText);
 
 const visibleText = el => {
     const clone = el.cloneNode(true);
@@ -173,6 +175,18 @@ describe('DOM bookkeeping', () => {
         document.querySelector('pre span').appendChild(code);
         expect(collectTextNodes(typed)).toEqual([]);
         expect(collectTextNodes(document.querySelector('pre span'))).toEqual([]);
+    });
+
+    test('holders are the elements with text of their own, plus undisplayed ones', () => {
+        document.body.innerHTML = '<div><p>I <b>eat</b>.</p><section style="display: none"><p>x</p></section><span> </span></div>';
+        resetProcessed();
+        expect(textHolders(document.body).map(el => el.tagName)).toEqual(['P', 'B', 'SECTION']);
+        const p = document.querySelector('p');
+        const taken = takeText(p);
+        expect(taken.map(n => n.nodeValue)).toEqual(['I ', '.']);
+        expect(takeText(p)).toEqual([]);
+        releaseText(taken);
+        expect(takeText(p)).toEqual(taken);
     });
 
     test('restoreOriginals puts the page text back', () => {

@@ -2,25 +2,16 @@ import { jest } from '@jest/globals';
 
 jest.mock('../src/lib/settings.js', () => ({ shouldProcessDomain: jest.fn(async () => true) }));
 
-const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-const settle = () => wait(100);
-// Retries an assertion while the content script works, so slow runs (coverage) don't flake.
-const eventually = async check => {
-    for (let i = 0; i < 50; i++) {
-        try {
-            return check();
-        } catch {
-            await wait(20);
-        }
-    }
-    return check();
-};
+const advance = ms => jest.advanceTimersByTimeAsync(ms);
+// Long enough for a dwell, the request coalescing and a reply.
+const settle = () => advance(1000);
 
 let storage;
 let storageListener;
-let posted;
+let ports;
 let reply;
 let observed;
+let far;
 
 const rewriteAll = ({ text, candidates }, vocab) => {
     const segments = [];
@@ -32,32 +23,39 @@ const rewriteAll = ({ text, candidates }, vocab) => {
     return [...segments, { t: text.slice(pos) }];
 };
 
-const place = (el, top) => {
-    el.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 0, right: 100 });
-};
 const visible = el => {
     const clone = el.cloneNode(true);
     clone.querySelectorAll('.language-lens-tooltip').forEach(n => n.remove());
     return clone.textContent;
 };
+const requests = () => ports.map(p => p.sent.find(m => m.type === 'REWRITE')).filter(Boolean);
+const requestedTexts = () => requests().flatMap(r => r.payload.sentences.map(s => s.text));
+const cancels = () => ports.flatMap(p => p.sent.filter(m => m.type === 'CANCEL'));
 
 beforeEach(() => {
+    jest.useFakeTimers();
     // Earlier tests' content scripts still watch the old body.
     document.documentElement.replaceChild(document.createElement('body'), document.body);
     storage = {
         lastLanguage: 'ja',
-        ja: { settings: {}, words: { eat: { native: '食べる', ruby: 'たべる', useKanji: true } } },
+        ja: { settings: {}, words: { eat: { native: '食べる', ruby: 'たべる', useKanji: true }, fish: { native: '魚' } } },
     };
-    posted = [];
+    ports = [];
     observed = new Map();
+    far = new Set();
     // Rewrites every candidate it is offered, unless a test says otherwise.
-    reply = (port, sentences, vocab) => setTimeout(() => {
+    reply = (port, { sentences, vocab }) => setTimeout(() => {
         port.deliver({ type: 'PARTIAL_RESULT', rewrites: Object.fromEntries(sentences.map(s => [s.id, rewriteAll(s, vocab)])) });
         port.deliver({ type: 'TRANSLATION_COMPLETE' });
-    });
+    }, 100);
+    // Like the real observer: an initial report on observe, then reports as things move.
     global.IntersectionObserver = class {
         constructor(cb) { this.cb = cb; }
-        observe(el) { observed.set(el, this); }
+        observe(el) {
+            if (observed.has(el)) return;
+            observed.set(el, this);
+            setTimeout(() => observed.get(el) === this && this.cb([{ target: el, isIntersecting: !far.has(el) }]));
+        }
         unobserve(el) { observed.delete(el); }
         disconnect() { [...observed].forEach(([el, io]) => io === this && observed.delete(el)); }
     };
@@ -73,19 +71,23 @@ beforeEach(() => {
             sendMessage: jest.fn(async () => ({})),
             connect: () => {
                 const port = {
+                    sent: [],
                     onMessage: { addListener: fn => { port.deliver = fn; } },
                     onDisconnect: { addListener: () => {} },
-                    disconnect: () => {},
+                    disconnect: () => { port.closed = true; },
                     postMessage: msg => {
-                        posted.push(msg);
-                        reply(port, msg.payload.sentences, msg.payload.vocab);
+                        port.sent.push(msg);
+                        if (msg.type === 'REWRITE') reply(port, msg.payload);
                     },
                 };
+                ports.push(port);
                 return port;
             },
         },
     };
 });
+
+afterEach(() => jest.useRealTimers());
 
 const start = async () => {
     jest.isolateModules(() => require('../src/content/contentScript.js'));
@@ -99,85 +101,121 @@ const changeVocab = async words => {
     await settle();
 };
 
-/** What the page's intersection observer would report once `el` scrolls into range. */
-const scrollTo = async el => {
-    place(el, 0);
-    observed.get(el).cb([{ target: el, isIntersecting: true }]);
-    await settle();
+const report = (el, isIntersecting) => {
+    if (isIntersecting) far.delete(el);
+    else far.add(el);
+    observed.get(el)?.cb([{ target: el, isIntersecting }]);
 };
 
 test('replaces words end to end and re-renders on vocabulary changes', async () => {
-    document.body.innerHTML = '<p>I eat fish. Cats eat too.</p>';
+    document.body.innerHTML = '<p>I eat. Cats eat too.</p>';
     await start();
 
     const p = document.querySelector('p');
-    await eventually(() => expect(visible(p)).toBe('I 食べる fish. Cats 食べる too.'));
-    expect(posted[0].type).toBe('REWRITE');
-    expect(posted[0].payload).toMatchObject({ lang: 'ja', grammarLevel: 0, vocab: { eat: { native: '食べる', ruby: 'たべる' } } });
+    expect(visible(p)).toBe('I 食べる. Cats 食べる too.');
+    expect(requests()[0].payload).toMatchObject({ lang: 'ja', grammarLevel: 0, vocab: { eat: { native: '食べる', ruby: 'たべる' } } });
 
-    await changeVocab({ fish: { native: '魚' } });
-    await eventually(() => expect(visible(p)).toBe('I 食べる 魚. Cats 食べる too.'));
+    await changeVocab({ cat: { native: '猫' } });
+    expect(visible(p)).toBe('I 食べる. 猫 食べる too.');
 });
 
-test('text far from the viewport is done when it comes near, including after vocabulary changes', async () => {
+test('English stays until the answer comes, however long it takes', async () => {
+    let answer;
+    reply = (port, payload) => { answer = () => reply.real(port, payload); };
+    reply.real = (port, { sentences, vocab }) => {
+        port.deliver({ type: 'PARTIAL_RESULT', rewrites: Object.fromEntries(sentences.map(s => [s.id, rewriteAll(s, vocab)])) });
+        port.deliver({ type: 'TRANSLATION_COMPLETE' });
+    };
+    document.body.innerHTML = '<p>I eat.</p>';
+    await start();
+    await advance(5 * 60 * 1000);
+    expect(visible(document.querySelector('p'))).toBe('I eat.');
+    answer();
+    expect(visible(document.querySelector('p'))).toBe('I 食べる.');
+});
+
+test('text out of range is done once it has been in range for a moment, also after vocabulary changes', async () => {
     document.body.innerHTML = '<p id="near">I eat.</p><section><p id="far">We eat fish.</p></section>';
-    const far = document.getElementById('far');
-    place(far, 5000);
+    const farP = document.getElementById('far');
+    far.add(farP);
     await start();
-    await eventually(() => expect(visible(document.getElementById('near'))).toBe('I 食べる.'));
-    expect(visible(far)).toBe('We eat fish.');
+    expect(visible(farP)).toBe('We eat fish.');
 
-    await scrollTo(far);
-    await eventually(() => expect(visible(far)).toBe('We 食べる fish.'));
+    report(farP, true);
+    await settle();
+    expect(visible(farP)).toBe('We 食べる 魚.');
 
-    place(far, 5000);
-    await changeVocab({ fish: { native: '魚' } });
-    await eventually(() => expect(observed.has(far)).toBe(true));
-    expect(visible(far)).toBe('We eat fish.');
-    await scrollTo(far);
-    await eventually(() => expect(visible(far)).toBe('We 食べる 魚.'));
+    // Its words change with the vocabulary only once it is back in range.
+    far.add(farP);
+    await changeVocab({ fish: { native: 'さかな' } });
+    expect(visible(farP)).toBe('We eat fish.');
+    report(farP, true);
+    await settle();
+    expect(visible(farP)).toBe('We 食べる さかな.');
 });
 
-test('text in a parent taller than the viewport is processed', async () => {
-    document.body.innerHTML = '<div id="tall">I eat.</div>';
-    const tall = document.getElementById('tall');
-    tall.getBoundingClientRect = () => ({ top: -3000, bottom: 9000, left: 0, right: 100 });
+test('fast scrolling requests only where it settles; leaving cancels', async () => {
+    reply = () => {};
+    const blocks = Array.from({ length: 50 }, (_, i) => `<p>Block ${i}: I eat fish.</p>`);
+    document.body.innerHTML = blocks.join('');
+    const ps = [...document.querySelectorAll('p')];
+    ps.forEach(p => far.add(p));
     await start();
-    await eventually(() => expect(visible(tall)).toBe('I 食べる.'));
+    expect(requests()).toHaveLength(0);
+
+    // Each block is in range for 100ms, except where the scroll stops.
+    for (const [i, p] of ps.entries()) {
+        report(p, true);
+        await advance(100);
+        if (i < 40 || i > 42) report(p, false);
+    }
+    await settle();
+    expect(requestedTexts()).toEqual(['Block 40: I eat fish.', 'Block 41: I eat fish.', 'Block 42: I eat fish.']);
+    expect(cancels()).toEqual([]);
+
+    // Scrolling on before the answers came: the background is told to drop them.
+    const ids = requests().flatMap(r => r.payload.sentences).filter(s => s.text.startsWith('Block 41')).map(s => s.id);
+    report(ps[41], false);
+    expect(cancels()).toEqual([{ type: 'CANCEL', ids }]);
+
+    // Back again: requested anew, since it was cancelled; the others aren't asked twice.
+    report(ps[41], true);
+    await settle();
+    expect(requestedTexts().filter(t => t.startsWith('Block 41'))).toHaveLength(2);
+    expect(requestedTexts().filter(t => t.startsWith('Block 40'))).toHaveLength(1);
+});
+
+test('text that was rendered is not requested again when scrolled back to', async () => {
+    document.body.innerHTML = '<p>I eat.</p>';
+    await start();
+    const p = document.querySelector('p');
+    report(p, false);
+    report(p, true);
+    await settle();
+    expect(requests()).toHaveLength(1);
+    expect(visible(p)).toBe('I 食べる.');
 });
 
 test('roots arriving close together share one request', async () => {
     document.body.innerHTML = '<p>Nothing here.</p>';
     await start();
-    await wait(200);
     const first = document.createElement('p');
     first.textContent = 'I eat.';
     const second = document.createElement('p');
-    second.textContent = 'You eat.';
+    second.textContent = 'You eat fish.';
     document.body.appendChild(first);
-    await wait(10);
+    await advance(10);
     document.body.appendChild(second);
-    await wait(700);
-    expect(posted).toHaveLength(1);
-    expect(posted[0].payload.sentences.map(s => s.text)).toEqual(['I eat.', 'You eat.']);
+    await settle();
+    expect(requests()).toHaveLength(1);
+    expect(requestedTexts()).toEqual(['I eat.', 'You eat fish.']);
 });
 
-test('renders local replacements if the background never answers', async () => {
-    // A sentence that the fallback replaces a word in; which ones do is fixed per text.
-    const { planNodes } = require('../src/content/pipeline.js');
-    const { buildMatcher } = require('../src/lib/textProcessing.js');
-    const text = ['I eat.', 'I eat!', 'We eat.', 'We eat!', 'They eat.', 'They eat!']
-        .find(t => planNodes([document.createTextNode(t)], buildMatcher(['eat']), () => 0).jobs[0].parts[0].fallback);
-    jest.useFakeTimers();
-    try {
-        reply = () => {};
-        document.body.innerHTML = `<p>${text}</p>`;
-        jest.isolateModules(() => require('../src/content/contentScript.js'));
-        await jest.advanceTimersByTimeAsync(1000);
-        expect(visible(document.querySelector('p'))).toBe(text);
-        await jest.advanceTimersByTimeAsync(60000);
-        expect(visible(document.querySelector('p'))).toBe(text.replace('eat', '食べる'));
-    } finally {
-        jest.useRealTimers();
-    }
+test('on-screen sentences are marked so they go first', async () => {
+    document.body.innerHTML = '<p id="a">I eat.</p><p id="b">We eat fish.</p>';
+    document.getElementById('a').getBoundingClientRect = () => ({ top: 10, bottom: 30, left: 0, right: 100 });
+    document.getElementById('b').getBoundingClientRect = () => ({ top: 2000, bottom: 2020, left: 0, right: 100 });
+    await start();
+    const sentences = requests()[0].payload.sentences;
+    expect(sentences.map(s => [s.text, s.visible])).toEqual([['I eat.', true], ['We eat fish.', false]]);
 });

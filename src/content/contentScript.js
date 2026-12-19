@@ -1,24 +1,21 @@
 import '../lib/browser.js';
 import { TOOLTIP_STYLES } from './styles.js';
-import { NEAR_VIEWPORT_MARGIN } from '../lib/utils.js';
 import { buildMatcher } from '../lib/textProcessing.js';
 import { loadVocab, onVocabChanged, recordEvents, eligibleKeys } from '../lib/vocab.js';
 import { speakWord } from '../lib/wordDisplay.js';
 import { shouldProcessDomain } from '../lib/settings.js';
-import { collectTextNodes, renderNode, restoreOriginals, resetProcessed } from './dom.js';
+import { textHolders, takeText, releaseText, renderNode, restoreOriginals, resetProcessed } from './dom.js';
 import { planNodes, piecesFor } from './pipeline.js';
 import { createSeenTracker } from './seen.js';
 
+const NEAR_MARGIN = '100%';
+const DWELL_MS = 300;
 const COALESCE_MS = 50;
 const ADDED_DELAY_MS = 500;
-// Longer than the background can stay silent: its calls time out at 25s and wait for a slot.
-const REPLY_TIMEOUT_MS = 60000;
 
 let vocab = { lang: 'ja', words: {}, settings: {} };
 let matcher = () => [];
 let rank = () => undefined;
-// Bumped on vocabulary changes so in-flight requests don't render stale results.
-let generation = 0;
 
 const seen = createSeenTracker(el => recordEvents(vocab.lang, [{ key: el.dataset.key, event: 'shown' }]));
 
@@ -33,114 +30,175 @@ const renderContext = () => ({
     },
 });
 
-/** Streams rewrites from the background; resolves when done, when the port dies, or when it goes quiet. */
-const requestRewrites = (sentences, onPartial) => new Promise(resolve => {
+// Text is requested once it has been within a viewport of the visible area for a moment, so
+// scrolling past sends nothing; leaving before its answer cancels it.
+const nearby = new IntersectionObserver(entries => entries.forEach(({ target, isIntersecting }) =>
+    (isIntersecting ? arrive : leave)(target)), { rootMargin: NEAR_MARGIN });
+
+// el -> {timer, nodes, request, jobs}: one per watched element with text of its own.
+const holders = new Map();
+let queued = new Map(); // el -> nodes taken but not sent yet
+let flushTimer = null;
+const ports = new Set();
+
+const watch = root => textHolders(root).forEach(el => nearby.observe(el));
+
+const finished = el => {
+    nearby.unobserve(el);
+    holders.delete(el);
+};
+
+const arrive = el => {
+    if (!holders.has(el)) holders.set(el, {});
+    const state = holders.get(el);
+    if (state.timer || state.nodes) return;
+    state.timer = setTimeout(() => {
+        state.timer = null;
+        // Undisplayed elements are watched as a whole until shown; then their parts are.
+        watch(el);
+        const nodes = takeText(el);
+        if (!nodes.length) {
+            finished(el);
+            return;
+        }
+        state.nodes = nodes;
+        queued.set(el, nodes);
+        flushTimer ??= setTimeout(flush, COALESCE_MS);
+    }, DWELL_MS);
+};
+
+const leave = el => {
+    const state = holders.get(el);
+    if (!state) return;
+    clearTimeout(state.timer);
+    state.timer = null;
+    if (queued.delete(el)) {
+        releaseText(state.nodes);
+        state.nodes = null;
+    } else {
+        state.request?.cancel(el);
+    }
+};
+
+const inViewport = el => {
+    const rect = el.getBoundingClientRect();
+    return rect.bottom > 0 && rect.top < window.innerHeight && rect.right > 0 && rect.left < window.innerWidth;
+};
+
+// Text found close together goes out as one request, which keeps the background's batches
+// full. The delay is fixed from the first element, so a steady stream can't postpone it.
+const flush = () => {
+    flushTimer = null;
+    const items = [...queued];
+    queued = new Map();
+    if (items.length) request(items);
+};
+
+const request = items => {
+    const ownerOf = new Map(items.flatMap(([el, nodes]) => nodes.map(n => [n, el])));
+    const { jobs, sentences } = planNodes(items.flatMap(([, nodes]) => nodes), matcher, rank);
+    const jobsOf = new Map(items.map(([el]) => [el, new Set()]));
+    jobs.forEach(job => jobsOf.get(ownerOf.get(job.node)).add(job));
+    items.forEach(([el]) => {
+        if (!jobsOf.get(el).size) finished(el);
+    });
+    if (!sentences.length) return;
+
     let port;
     try {
         port = browser.runtime.connect();
     } catch (err) {
         console.error('Could not reach background:', err);
-        resolve();
         return;
     }
-    let quiet;
-    const finish = () => {
-        clearTimeout(quiet);
-        resolve();
+    ports.add(port);
+    const rewrites = {};
+    const waiting = new Set(jobs);
+    const close = () => {
+        ports.delete(port);
+        port.disconnect();
     };
-    const waitForMore = () => {
-        clearTimeout(quiet);
-        quiet = setTimeout(() => {
-            port.disconnect();
-            finish();
-        }, REPLY_TIMEOUT_MS);
+    const jobDone = job => {
+        waiting.delete(job);
+        const el = ownerOf.get(job.node);
+        const mine = jobsOf.get(el);
+        mine.delete(job);
+        if (!mine.size && holders.get(el)?.jobs === mine) finished(el);
+        if (!waiting.size) close();
     };
-    port.onDisconnect.addListener(finish);
-    port.onMessage.addListener(message => {
-        waitForMore();
-        if (message.type === 'PARTIAL_RESULT') onPartial(message.rewrites);
-        if (message.type === 'TRANSLATION_COMPLETE') {
-            port.disconnect();
-            finish();
-        }
+    const self = {
+        cancel: el => {
+            const dropped = [...jobsOf.get(el)].filter(job => waiting.has(job));
+            dropped.forEach(job => waiting.delete(job));
+            const stillWanted = new Set([...waiting].flatMap(job => job.parts.map(p => p.id)));
+            const ids = [...new Set(dropped.flatMap(job => job.parts.map(p => p.id)))]
+                .filter(id => !stillWanted.has(id) && !(id in rewrites));
+            if (ids.length) port.postMessage({ type: 'CANCEL', ids });
+            releaseText(dropped.map(job => job.node));
+            const state = holders.get(el);
+            if (state) Object.assign(state, { nodes: null, request: null, jobs: null });
+            if (!waiting.size) close();
+        },
+    };
+    items.forEach(([el]) => {
+        if (jobsOf.get(el).size) Object.assign(holders.get(el), { request: self, jobs: jobsOf.get(el) });
     });
+
+    // A node is rendered once, when all its sentences are answered, so offsets stay valid.
+    // Its English stays until then: null answers (definite failures) get the local fallback.
+    port.onMessage.addListener(message => {
+        if (message.type !== 'PARTIAL_RESULT') return;
+        Object.assign(rewrites, message.rewrites);
+        const ctx = renderContext();
+        [...waiting].forEach(job => {
+            if (!job.parts.every(p => p.id in rewrites)) return;
+            if (job.node.nodeValue === job.text && job.node.parentNode) renderNode(job.node, piecesFor(job, rewrites), ctx);
+            jobDone(job);
+        });
+    });
+    // Unanswered text (the background restarted) goes back to being watched, to be asked again.
+    port.onDisconnect.addListener(() => {
+        ports.delete(port);
+        const orphans = new Set([...waiting].map(job => ownerOf.get(job.node)));
+        orphans.forEach(el => {
+            self.cancel(el);
+            nearby.unobserve(el);
+            nearby.observe(el);
+        });
+    });
+
+    const visibleIds = new Set(jobs.filter(job => inViewport(ownerOf.get(job.node))).flatMap(job => job.parts.map(p => p.id)));
     const keys = new Set(sentences.flatMap(s => s.candidates.map(c => c.key)));
     port.postMessage({
         type: 'REWRITE',
         payload: {
-            sentences,
+            sentences: sentences.map(s => ({ ...s, visible: visibleIds.has(s.id) })),
             vocab: Object.fromEntries([...keys].map(k => [k, { native: vocab.words[k].native, ruby: vocab.words[k].ruby }])),
             lang: vocab.lang,
             grammarLevel: vocab.settings.grammarLevel ?? 0,
         },
     });
-    waitForMore();
-});
-
-const rewriteNodes = async nodes => {
-    const gen = generation;
-    const { jobs, sentences } = planNodes(nodes, matcher, rank);
-    if (!sentences.length) return;
-
-    const rewrites = {};
-    const waiting = new Set(jobs);
-    // A node is rendered once, when all its sentences are answered, so offsets stay valid.
-    const renderReady = force => {
-        if (gen !== generation) return;
-        const ctx = renderContext();
-        [...waiting].forEach(job => {
-            if (!force && !job.parts.every(p => p.id in rewrites)) return;
-            waiting.delete(job);
-            if (job.node.nodeValue !== job.text || !job.node.parentNode) return;
-            renderNode(job.node, piecesFor(job, rewrites), ctx);
-        });
-    };
-
-    await requestRewrites(sentences, partial => {
-        Object.assign(rewrites, partial);
-        renderReady(false);
-    });
-    renderReady(true);
-};
-
-// Text far from the viewport waits here until it comes near.
-const nearby = new IntersectionObserver(entries => entries.forEach(entry => {
-    if (!entry.isIntersecting) return;
-    nearby.unobserve(entry.target);
-    queueRoot(entry.target);
-}), { rootMargin: NEAR_VIEWPORT_MARGIN });
-
-// Roots found close together (scrolling, feeds) go out as one request, which keeps the
-// background's batches full and the system prompt from being sent per root. The delay is
-// fixed from the first root, so a steady stream of roots can't postpone it forever.
-let queued = [];
-let flushTimer = null;
-const queueRoot = root => {
-    queued.push(...collectTextNodes(root, el => nearby.observe(el)));
-    if (!queued.length || flushTimer) return;
-    flushTimer = setTimeout(() => {
-        flushTimer = null;
-        const nodes = queued;
-        queued = [];
-        rewriteNodes(nodes);
-    }, COALESCE_MS);
 };
 
 const reprocessAll = newVocab => {
-    generation++;
     vocab = newVocab;
     const eligible = eligibleKeys(vocab);
     const ranks = new Map(eligible.map((key, i) => [key, i]));
     rank = key => ranks.get(key);
     matcher = buildMatcher(eligible);
+    // Disconnecting cancels everything those requests still wanted.
+    [...ports].forEach(port => port.disconnect());
+    ports.clear();
+    holders.forEach(state => clearTimeout(state.timer));
+    holders.clear();
+    queued = new Map();
     clearTimeout(flushTimer);
     flushTimer = null;
-    queued = [];
     nearby.disconnect();
     seen.reset();
     restoreOriginals(document.body);
     resetProcessed();
-    queueRoot(document.body);
+    watch(document.body);
 };
 
 const shouldSkip = async () => {
@@ -173,7 +231,7 @@ const initialize = async () => {
             addedTimer = null;
             const roots = [...added].filter(n => n.isConnected);
             added.clear();
-            roots.forEach(queueRoot);
+            roots.forEach(watch);
         }, ADDED_DELAY_MS);
     }).observe(document.body, { childList: true, subtree: true });
 };

@@ -1,7 +1,6 @@
 // Everything inserted into pages is built with DOM APIs and textContent: page text and LLM
 // output are untrusted.
 import { SPEAKER_ICON_PATH } from './styles.js';
-import { isNearViewport } from '../lib/utils.js';
 import { getDisplayParts } from '../lib/wordDisplay.js';
 
 const CONTAINER = 'language-lens-container';
@@ -20,38 +19,46 @@ const skipElement = el =>
     || el.classList.contains(CONTAINER)
     || (el.hasAttribute('contenteditable') && el.getAttribute('contenteditable') !== 'false');
 
+const isElement = n => n?.nodeType === Node.ELEMENT_NODE;
+const ownText = el => [...el.childNodes]
+    .filter(n => n.nodeType === Node.TEXT_NODE && !processed.has(n) && n.nodeValue.trim());
+
 /**
- * Unprocessed text nodes under root that are near the viewport; returned nodes are marked
- * processed. Elements holding text that is far away or not displayed go to `defer(el)`,
- * to be collected again once they come near.
+ * Elements under root with unprocessed text of their own, to be watched until they are in
+ * view, plus undisplayed elements, watched until they are shown.
  */
-export const collectTextNodes = (root, defer = () => {}) => {
+export const textHolders = root => {
+    const start = root?.nodeType === Node.TEXT_NODE ? root.parentElement : root;
     // Roots can be nodes added later deep inside editors or code blocks.
-    for (let el = root?.nodeType === Node.TEXT_NODE ? root.parentElement : root; el; el = el.parentElement) {
-        if (skipElement(el)) return [];
+    for (let el = start; el; el = el.parentElement) {
+        if (!isElement(el) || skipElement(el)) return [];
     }
-    return root ? collect(root, [], defer) : [];
+    const holders = [];
+    const walk = el => {
+        if (skipElement(el)) return;
+        const style = getComputedStyle(el);
+        if (style.display === 'none') {
+            holders.push(el);
+            return;
+        }
+        // Hidden-but-laid-out elements would look in view while showing nothing.
+        if (style.visibility === 'hidden') return;
+        if (ownText(el).length) holders.push(el);
+        [...el.children].forEach(walk);
+    };
+    if (start) walk(start);
+    return holders;
 };
 
-const collect = (root, nodes, defer) => {
-    if (processed.has(root)) return nodes;
-    if (root.nodeType === Node.TEXT_NODE) {
-        if (!root.nodeValue.trim() || !root.parentElement) return nodes;
-        if (isNearViewport(root.parentElement)) {
-            nodes.push(root);
-            processed.add(root);
-        } else {
-            defer(root.parentElement);
-        }
-    } else if (root.nodeType === Node.ELEMENT_NODE) {
-        if (skipElement(root)) return nodes;
-        const style = getComputedStyle(root);
-        // Hidden-but-laid-out elements would intersect at once and loop, so only wait on display.
-        if (style.display === 'none') defer(root);
-        else if (style.visibility !== 'hidden') root.childNodes.forEach(child => collect(child, nodes, defer));
-    }
+/** The element's own unprocessed text nodes, now marked processed. */
+export const takeText = el => {
+    const nodes = ownText(el);
+    nodes.forEach(n => processed.add(n));
     return nodes;
 };
+
+/** Makes text taken but not rendered available again. */
+export const releaseText = nodes => nodes.forEach(n => processed.delete(n));
 
 const el = (tag, className, text) => {
     const node = document.createElement(tag);
