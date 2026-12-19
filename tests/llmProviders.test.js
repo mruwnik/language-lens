@@ -113,12 +113,23 @@ describe('OpenAI-compatible', () => {
 
     test('OpenWebUI uses the configured base URL', async () => {
         fetch.mockResolvedValue(reply);
-        await callLlm({ llmProvider: 'openwebui', llmModel: 'llama', apiKey: 'k', baseUrl: 'http://box:8080/' }, request);
-        expect(lastUrl()).toBe('http://box:8080/v1/chat/completions');
+        browser.permissions = { contains: jest.fn(async () => true) };
+        await callLlm({ llmProvider: 'openwebui', llmModel: 'llama', apiKey: 'k', baseUrl: 'https://box:8080/' }, request);
+        expect(lastUrl()).toBe('https://box:8080/v1/chat/completions');
         expect(lastBody()).not.toHaveProperty('response_format');
         await callLlm({ llmProvider: 'openwebui', llmModel: 'llama' }, request);
         expect(lastUrl()).toBe('http://localhost:5000/v1/chat/completions');
         expect(global.fetch.mock.calls.at(-1)[1].headers).not.toHaveProperty('Authorization');
+    });
+
+    test('OpenWebUI gets nothing over plain http off this machine, nor before access is granted', async () => {
+        fetch.mockResolvedValue(reply);
+        browser.permissions = { contains: jest.fn(async () => false) };
+        const call = baseUrl => callLlm({ llmProvider: 'openwebui', llmModel: 'llama', apiKey: 'k', baseUrl }, request);
+        await expect(call('http://box.example')).rejects.toThrow(/https/);
+        await expect(call('https://box.example')).rejects.toThrow(/access/);
+        expect(browser.permissions.contains).toHaveBeenCalledWith({ origins: ['https://box.example/*'] });
+        expect(fetch).not.toHaveBeenCalled();
     });
 
     test('error objects are not printed as [object Object]', async () => {

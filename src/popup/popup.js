@@ -14,6 +14,7 @@ import { LLM_PROVIDERS, MODEL_PRICES, SENSITIVE_DOMAINS } from "../lib/constants
 import { loadTokenCounts, spendingLimits, formatLimitAmount, getDateKey } from "../lib/tokenCounter.js";
 import { formatTooltip, getDisplayParts, rubySegments, speakWord } from "../lib/wordDisplay.js";
 import { debounce } from "../lib/utils.js";
+import { isSecureUrl, originPattern } from "../lib/urls.js";
 import { dailyUsage, formatCost, formatTokens } from "../lib/usage.js";
 
 export const MESSAGES = {
@@ -24,7 +25,7 @@ export const MESSAGES = {
   NO_NEW_SUGGESTIONS: "No new words to suggest. Try adding more words to your vocabulary first.",
   IMPORT_ERROR: "Error importing words. Please check the file format.",
   EXPORT_ERROR: "Error exporting words.",
-  INVALID_URL: "Base URL must be a full http(s) URL.",
+  INVALID_URL: "Base URL must be a full https URL (plain http only on this machine).",
   PERMISSION_NEEDED: "Click Refresh to allow access to this server.",
   PERMISSION_DENIED: "Access to that server wasn't granted. If this popup closed, use the settings page (Import opens it).",
 };
@@ -290,11 +291,6 @@ const showProviderFields = (provider) => {
   document.getElementById("apiKey").placeholder = isOpenWebUI ? "Optional" : "Enter API key...";
 };
 
-const originPattern = (url) => {
-  const { protocol, hostname } = new URL(url);
-  return `${protocol}//${hostname}/*`;
-};
-
 // Must be called synchronously from a user gesture, or the browser refuses.
 const requestOriginPermission = (url) => {
   try {
@@ -304,15 +300,8 @@ const requestOriginPermission = (url) => {
   }
 };
 
-export const normalizeBaseUrl = (value) => {
-  try {
-    const url = new URL(value.trim());
-    if (!["http:", "https:"].includes(url.protocol)) return null;
-    return url.href.replace(/\/+$/, "");
-  } catch {
-    return null;
-  }
-};
+export const normalizeBaseUrl = (value) =>
+  isSecureUrl(value.trim()) ? new URL(value.trim()).href.replace(/\/+$/, "") : null;
 
 // Not toFixed: number inputs show its trailing zeros, e.g. "1.0000".
 const asMillions = (tokens) => (tokens ? String(Number((tokens / 1_000_000).toFixed(4))) : "");
@@ -366,7 +355,8 @@ async function initializeLlmSettings(elements, onModelChange) {
     onModelChange(await populateModels(provider, { force: true }));
   }, 500));
 
-  elements.baseUrl.addEventListener("input", debounce(async () => {
+  // On change, not per keystroke: a half-typed host would get the next request and its key.
+  elements.baseUrl.addEventListener("change", async () => {
     const baseUrl = normalizeBaseUrl(elements.baseUrl.value);
     if (!baseUrl) {
       showStatus(MESSAGES.INVALID_URL);
@@ -379,7 +369,7 @@ async function initializeLlmSettings(elements, onModelChange) {
       return;
     }
     onModelChange(await populateModels(currentProvider(), { force: true }));
-  }, 800));
+  });
 
   elements.refreshModels.addEventListener("click", () => {
     const provider = currentProvider();

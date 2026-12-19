@@ -57,6 +57,7 @@ const {
     mergeImportedWords,
     populateModels,
     renderLlmStatus,
+    normalizeBaseUrl,
 } = require('../src/popup/popup.js');
 const { handleVocabMessage } = require('../src/background/vocabStore.js');
 
@@ -219,6 +220,18 @@ describe('Storage Functions', () => {
             await expect(suggestRelatedWords('ja', {})).rejects.toThrow(MESSAGES.NO_WORDS_FOR_SUGGESTIONS);
         });
     });
+});
+
+test.each([
+    ['https://box.example/', 'https://box.example'],
+    ['http://localhost:5000', 'http://localhost:5000'],
+    ['http://127.0.0.1:8080/', 'http://127.0.0.1:8080'],
+    ['http://[::1]:3000', 'http://[::1]:3000'],
+    ['http://box.example', null],
+    ['ftp://box.example', null],
+    ['box', null],
+])('an OpenWebUI URL is https unless on this machine: %s', (value, expected) => {
+    expect(normalizeBaseUrl(value)).toBe(expected);
 });
 
 describe('renderLlmStatus', () => {

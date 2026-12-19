@@ -1,3 +1,4 @@
+import { checkServerAccess } from './urls.js';
 import { trackTokens } from './tokenCounter.js';
 import { LLM_PROVIDERS } from './constants.js';
 
@@ -122,6 +123,7 @@ export async function callLlm(settings, request) {
             break;
         case LLM_PROVIDERS.OPENWEBUI: {
             const base = (settings.baseUrl || 'http://localhost:5000').replace(/\/+$/, '');
+            await checkServerAccess(base);
             result = await callOpenAI(settings, request, `${base}/v1/chat/completions`, false);
             break;
         }
