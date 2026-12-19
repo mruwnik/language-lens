@@ -110,6 +110,63 @@ test('stops calling the provider once the port is closed', async () => {
     expect(callLlm).not.toHaveBeenCalled();
 });
 
+test('a batch whose owner left still runs for other tabs waiting on it', async () => {
+    let open;
+    const gate = new Promise(resolve => { open = resolve; });
+    callLlm.mockImplementation(async (_, { prompt }) => {
+        await gate;
+        const id = prompt.match(/^(\w+): I /m)[1];
+        return id === 's1' ? JSON.stringify({ sentences: [rewriteOf(s)] }) : '{"sentences": []}';
+    });
+    const s = sentence('s1');
+    // Every slot is busy, so the closed tab's batch is still queued when the other tab asks.
+    const busy = ['b1', 'b2', 'b3'].map(id => run({ sentences: [sentence(id)] }));
+    let closedTab = true;
+    const owner = handleRewrite({ sentences: [s], vocab, lang: 'ja', grammarLevel: 0 },
+        { send: () => !closedTab, isOpen: () => !closedTab });
+    const other = run({ sentences: [{ ...s, id: 'other' }] });
+    open();
+    await Promise.all([...busy, owner]);
+    expect((await other).rewrites.other).toEqual(rewriteOf(s).segments);
+});
+
+test('LLM calls are limited globally, not per request', async () => {
+    let active = 0;
+    let peak = 0;
+    callLlm.mockImplementation(async () => {
+        peak = Math.max(peak, ++active);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        active--;
+        return '{"sentences": []}';
+    });
+    const long = id => ({ ...sentence(id), text: `I eat ${'x'.repeat(990)} ${++n}.` });
+    await Promise.all([1, 2, 3].map(r => run({ sentences: [long(`a${r}`), long(`b${r}`)] })));
+    expect(callLlm).toHaveBeenCalledTimes(6);
+    expect(peak).toBe(3);
+});
+
+test('concurrent requests cannot together overshoot the token limit', async () => {
+    loadLlmSettings.mockResolvedValue({ llmProvider: 'anthropic', llmModel: 'claude-haiku-5-5', apiKey: 'k', dailyTokenLimit: 800 });
+    callLlm.mockImplementation(async () => {
+        await new Promise(resolve => setTimeout(resolve, 5));
+        return '{"sentences": []}';
+    });
+    await Promise.all([run({ sentences: [sentence('s1')] }), run({ sentences: [sentence('s2')] })]);
+    expect(callLlm).toHaveBeenCalledTimes(1);
+
+    // The reservation is released once the call is done.
+    await run({ sentences: [sentence('s3')] });
+    expect(callLlm).toHaveBeenCalledTimes(2);
+});
+
+test('timeouts are not retried', async () => {
+    const timeout = Object.assign(new Error('timed out'), { name: 'TimeoutError' });
+    callLlm.mockRejectedValue(timeout);
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await run({ sentences: [sentence('s1')] })).rewrites).toEqual({ s1: null });
+    expect(callLlm).toHaveBeenCalledTimes(1);
+});
+
 describe('handleRequestNewWords', () => {
     const currentWords = [{ en: 'Cat', native: '猫', viewCount: 50 }];
 

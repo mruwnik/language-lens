@@ -34,13 +34,17 @@ export async function loadTokenCounts() {
 /**
  * Update token counts for a model
  */
-// Parallel batches would otherwise interleave get/set and lose counts.
-let updateQueue = Promise.resolve();
+// Parallel batches would otherwise interleave get/set and lose counts, or all pass the
+// limit check before any of them is counted.
+let queue = Promise.resolve();
+const serially = fn => {
+  const run = queue.then(fn);
+  queue = run.catch(() => {});
+  return run;
+};
 
 export function updateTokenCount(model, inputTokens, outputTokens) {
-  const update = updateQueue.then(() => applyTokenCount(model, inputTokens, outputTokens));
-  updateQueue = update.catch(() => {});
-  return update;
+  return serially(() => applyTokenCount(model, inputTokens, outputTokens));
 }
 
 async function applyTokenCount(model, inputTokens, outputTokens) {
@@ -108,48 +112,38 @@ export async function trackTokens(model, prompt, systemPrompt, response, actualC
   return { inputTokens, outputTokens };
 }
 
+// Estimates for calls in flight, which are not in the stored counts yet.
+const reserved = new Map();
+
 /**
- * Check if a token operation would exceed limits
- * @returns {Promise<{allowed: boolean, reason?: string}>}
+ * Checks the limits counting calls in flight and, if allowed, reserves the estimate until
+ * `release()`, which callers must call once the call is over (it has tracked its real usage).
+ * @returns {Promise<{allowed: boolean, reason?: string, release: () => void}>}
  */
-export async function checkTokenLimits(model, inputTokens, outputTokens) {
-  const settings = await loadLlmSettings();
-  if (!settings.dailyTokenLimit && !settings.monthlyTokenLimit) {
-    return { allowed: true };
-  }
-
-  const totalNewTokens = inputTokens + outputTokens;
-  const today = getDateKey();
-  const monthStart = getMonthStartKey();
-  
-  // Get current usage
-  const todayUsage = await getTokenUsage(model, today, today);
-  const monthUsage = await getTokenUsage(model, monthStart, today);
-  
-  const todayTotal = todayUsage.input + todayUsage.output;
-  const monthTotal = monthUsage.input + monthUsage.output;
-
-  // Check daily limit
-  if (settings.dailyTokenLimit > 0) {
-    if (todayTotal + totalNewTokens > settings.dailyTokenLimit) {
-      return {
-        allowed: false,
-        reason: `Daily token limit of ${settings.dailyTokenLimit} would be exceeded. Current usage: ${todayTotal}`
-      };
+export function reserveTokens(model, inputTokens, outputTokens) {
+  return serially(async () => {
+    const settings = await loadLlmSettings();
+    const estimate = inputTokens + outputTokens;
+    const inFlight = reserved.get(model) ?? 0;
+    const limits = [
+      ['Daily', settings.dailyTokenLimit, getDateKey()],
+      ['Monthly', settings.monthlyTokenLimit, getMonthStartKey()],
+    ];
+    for (const [name, limit, start] of limits) {
+      if (!(limit > 0)) continue;
+      const usage = await getTokenUsage(model, start, getDateKey());
+      const total = usage.input + usage.output + inFlight;
+      if (total + estimate > limit) {
+        return { allowed: false, reason: `${name} token limit of ${limit} would be exceeded. Current usage: ${total}`, release: () => {} };
+      }
     }
-  }
-
-  // Check monthly limit
-  if (settings.monthlyTokenLimit > 0) {
-    if (monthTotal + totalNewTokens > settings.monthlyTokenLimit) {
-      return {
-        allowed: false,
-        reason: `Monthly token limit of ${settings.monthlyTokenLimit} would be exceeded. Current usage: ${monthTotal}`
-      };
-    }
-  }
-
-  return { allowed: true };
-} 
-
-
+    reserved.set(model, inFlight + estimate);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      reserved.set(model, reserved.get(model) - estimate);
+    };
+    return { allowed: true, release };
+  });
+}
