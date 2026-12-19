@@ -80,6 +80,12 @@ describe('OpenAI-compatible', () => {
         expect(Object.values(storedTokens()['gpt-4o-mini'].output)).toEqual([5]);
     });
 
+    test('requests carry a timeout signal', async () => {
+        fetch.mockResolvedValue(reply);
+        await callLlm({ llmProvider: 'openai', llmModel: 'gpt-4o-mini', apiKey: 'k' }, request);
+        expect(fetch.mock.calls.at(-1)[1].signal).toBeInstanceOf(AbortSignal);
+    });
+
     test('OpenWebUI uses the configured base URL', async () => {
         fetch.mockResolvedValue(reply);
         await callLlm({ llmProvider: 'openwebui', llmModel: 'llama', apiKey: 'k', baseUrl: 'http://box:8080/' }, request);

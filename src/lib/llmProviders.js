@@ -11,11 +11,15 @@ const apiError = async (provider, response) => {
     return new Error(`${provider} API error ${response.status}: ${detail}`);
 };
 
+// Under Chrome's 30s limit for a service worker waiting on a fetch.
+export const REQUEST_TIMEOUT_MS = 25000;
+
 const postJson = async (provider, url, headers, body) => {
     const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!response.ok) throw await apiError(provider, response);
     return response.json();

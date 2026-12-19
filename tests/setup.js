@@ -4,6 +4,13 @@ const { TextEncoder, TextDecoder } = require('util');
 global.TextEncoder = TextEncoder;
 global.TextDecoder = TextDecoder;
 
+// jest-environment-jsdom predates AbortSignal.timeout; browsers have it.
+AbortSignal.timeout ??= ms => {
+    const controller = new AbortController();
+    require('timers').setTimeout(() => controller.abort(), ms).unref();
+    return controller.signal;
+};
+
 const { JSDOM } = require('jsdom');
 
 const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>', {
