@@ -52,6 +52,12 @@ describe('matchesUrlPattern', () => {
         ['example.com/x', '[', false],
         ['example.com/(a|b)', 'example.com/(a|b)', true],
         ['example.com/a', 'example.com/(a|b)', false],
+        // As pasted from the address bar.
+        ['netflix.com/browse', 'x.com/', false],
+        ['x.com', 'x.com/', true],
+        ['www.x.com/home', 'https://X.com/', true],
+        ['x.com', 'X.com', true],
+        ['example.com/blog/post', 'https://example.com/blog/', true],
     ])('%s vs %s => %s', (url, pattern, expected) => {
         expect(matchesUrlPattern(url, pattern)).toBe(expected);
     });

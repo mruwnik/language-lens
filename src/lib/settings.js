@@ -188,11 +188,13 @@ export async function getAvailableModels(provider, { apiKey, baseUrl = DEFAULT_O
  * path matches anywhere in the URL. `*` is the only wildcard.
  */
 export function matchesUrlPattern(url, pattern) {
-  const regex = pattern
+  // Patterns are often pasted from the address bar: `https://X.com/`.
+  const bare = pattern.trim().replace(/^[a-z]+:\/\//i, '').replace(/\/+$/, '');
+  const regex = bare
     .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
     .replace(/\*/g, '.*?');
-  if (pattern.includes('/')) return new RegExp(regex).test(url);
-  return new RegExp(`^(.*\\.)?${regex}$`).test(url.split('/')[0]);
+  if (bare.includes('/')) return new RegExp(regex, 'i').test(url);
+  return new RegExp(`^(.*\\.)?${regex}$`, 'i').test(url.split('/')[0]);
 }
 
 export async function shouldProcessDomain(url) {
