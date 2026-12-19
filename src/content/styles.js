@@ -12,6 +12,10 @@ export const TOOLTIP_STYLES = `
     border-radius: 4px;
     padding: 8px;
     font-size: 14px;
+    font-style: normal;
+    font-weight: normal;
+    line-height: 1.4;
+    min-width: 120px;
     box-shadow: 0 2px 4px rgba(0,0,0,0.1);
     z-index: 10000;
     max-width: 300px;
@@ -58,7 +62,13 @@ export const TOOLTIP_STYLES = `
     font-weight: 500;
 }
 .language-lens-translation-reading {
-    color: #666;
+    color: #222;
+    font-size: 28px;
+    line-height: 1.6;
+}
+.language-lens-translation-reading rt {
+    font-size: 0.5em;
+    color: #555;
 }
 .language-lens-grammar {
     color: #8a4b08;
