@@ -1,7 +1,3 @@
-const { babel } = require('@rollup/plugin-babel');
-const { nodeResolve } = require('@rollup/plugin-node-resolve');
-const commonjs = require('@rollup/plugin-commonjs');
-const copy = require('rollup-plugin-copy');
 const fs = require('fs');
 const path = require('path');
 
@@ -9,52 +5,25 @@ const BUILD_DIR = 'dist/build';
 // Packaging zips the whole directory, so leftovers from older layouts would ship.
 fs.rmSync(BUILD_DIR, { recursive: true, force: true });
 
-const createConfig = (input, output) => ({
+const copyPublic = {
+  name: 'copy-public',
+  writeBundle() {
+    fs.cpSync('public', BUILD_DIR, { recursive: true, filter: src => path.basename(src) !== '.DS_Store' });
+  }
+};
+
+const createConfig = (input, output, plugins = []) => ({
   input,
   output: {
     file: path.join(BUILD_DIR, output),
     format: 'iife',
     compact: true
   },
-  plugins: [
-    nodeResolve({
-      browser: true
-    }),
-    commonjs(),
-    babel({
-      babelHelpers: 'bundled',
-      presets: [
-        ['@babel/preset-env', {
-          targets: {
-            firefox: '121', chrome: '121'
-          },
-          modules: false
-        }]
-      ]
-    })
-  ]
+  plugins
 });
 
 module.exports = [
-  createConfig('src/popup/popup.js', 'popup.js'),
+  createConfig('src/popup/popup.js', 'popup.js', [copyPublic]),
   createConfig('src/content/contentScript.js', 'content.js'),
-  createConfig('src/background/background.js', 'background.js'),
-  {
-    // Empty config just for copying files
-    input: 'src/lib/empty.js',
-    output: {
-      file: path.join(BUILD_DIR, 'empty.js')
-    },
-    plugins: [
-      copy({
-        targets: [
-          {
-            src: ['public/*', 'public/icons/*'],
-            dest: BUILD_DIR
-          }
-        ],
-        flatten: false
-      })
-    ]
-  }
-]; 
+  createConfig('src/background/background.js', 'background.js')
+];
