@@ -7,7 +7,7 @@
 // synced, otherwise empty, so standalone the outbox is the item's whole history.
 import { withDefaults, mergeStates, splitStates, stateKey, displayKey } from '../lib/languageData.js';
 import { fold, localDay, isoLocal } from '../lib/fsrs.js';
-import { blockKey, front, newItem, put, setKanjiOverride, wordsView, displayStamp } from '../lib/items.js';
+import { blockKey, asBlockKey, hash53, front, newItem, put, setKanjiOverride, wordsView, displayStamp } from '../lib/items.js';
 
 // The outbox is stored a day per key, listed in `outboxDays:<lang>`: storage.onChanged clones
 // every written value into every tab, so a flush should write only the day it adds to.
@@ -461,23 +461,28 @@ export const learnReading = (lang, id, reading) => write(lang, ({ data, outbox }
 export const blocksKey = lang => `rewriteBlocks:${lang}`;
 export const BAD_REWRITES_KEY = 'badRewrites';
 export const MAX_BAD_REWRITES = 200;
+export const MAX_BLOCKS = 1000;
+const LOGGED_CHARS = 200;
 
 /**
  * "Wrong here": the item's word was wrong in this sentence, not wrong as such. The pair is
- * blocked for good (a fresh rewrite would likely repeat it) and logged for prompt tuning.
+ * blocked (a fresh rewrite would likely repeat it) and logged for prompt tuning; the newest
+ * MAX_BLOCKS blocks are kept, by sentence hash, and the log keeps only the start of a sentence.
  */
 export const markBadRewrite = (lang, { sentence, item, native, fromLlm }) => serially(async () => {
     const key = blocksKey(lang);
     const stored = await browser.storage.local.get([key, BAD_REWRITES_KEY, 'llmProvider', 'llmModel']);
-    const blocks = new Set(stored[key] ?? []);
-    blocks.add(blockKey(item, sentence));
+    const blocks = new Set((stored[key] ?? []).map(asBlockKey));
+    const block = blockKey(item, sentence);
+    blocks.delete(block);
+    blocks.add(block);
     const entry = {
-        lang, sentence, item, native,
+        lang, sentence: sentence.slice(0, LOGGED_CHARS), hash: hash53(sentence), item, native,
         model: fromLlm ? `${stored.llmProvider}/${stored.llmModel}` : 'local',
         ts: isoLocal(),
     };
     await browser.storage.local.set({
-        [key]: [...blocks],
+        [key]: [...blocks].slice(-MAX_BLOCKS),
         [BAD_REWRITES_KEY]: [...(stored[BAD_REWRITES_KEY] ?? []), entry].slice(-MAX_BAD_REWRITES),
     });
 });

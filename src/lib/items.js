@@ -10,7 +10,12 @@ export const RUBY_UNTIL_DAYS = 21;
 export const front = id => id.split('#')[0];
 
 /** Marks a sentence where an item's word was wrong ("wrong here"). */
-export const blockKey = (item, sentence) => `${item}\u0000${sentence}`;
+// A hash, so page text isn't kept; "#" tells it from entries that stored the sentence itself.
+export const blockKey = (item, sentence) => `${item}\u0000#${hash53(sentence)}`;
+export const asBlockKey = entry => {
+    const [item, rest] = entry.split('\u0000');
+    return rest?.startsWith('#') ? entry : blockKey(item, rest ?? '');
+};
 
 // Keys and fronts are user text, "__proto__" included.
 export const put = (obj, key, value) => Object.defineProperty(obj, key, {
@@ -173,7 +178,7 @@ const displaySignature = data => JSON.stringify([
 ]);
 
 // cyrb53: 53 bits, so tabs can trust equal stamps.
-const hash53 = str => {
+export const hash53 = str => {
     let h1 = 0xdeadbeef;
     let h2 = 0x41c6ce57;
     for (let i = 0; i < str.length; i++) {

@@ -246,7 +246,7 @@ describe('wrong here', () => {
         expect(outbox()).toEqual([]);
         expect(storage.ja.words.eat).toBeDefined(); // vocabulary untouched
         expect(storage.badRewrites).toEqual([{
-            lang: 'ja', sentence, item: '食べる', native: '食べる', model: 'anthropic/claude-haiku-5-5', ts: expect.any(String),
+            lang: 'ja', sentence, item: '食べる', native: '食べる', model: 'anthropic/claude-haiku-5-5', ts: expect.any(String), hash: expect.any(String),
         }]);
 
         jest.resetModules();
@@ -263,6 +263,32 @@ describe('wrong here', () => {
         expect(storage.badRewrites).toHaveLength(vocabStore.MAX_BAD_REWRITES);
         expect(storage.badRewrites[0].sentence).toBe('s1');
         expect(storage.badRewrites.at(-1)).toMatchObject({ sentence: 'A cat.', item: '猫', model: 'local' });
+    });
+
+    test('stores a hash and the start of the sentence, not the page text', async () => {
+        const long = `I ate ${'very '.repeat(2000)}much.`;
+        await vocab.loadVocab();
+        await vocab.markWrongHere('ja', '食べる', long, true);
+        expect(JSON.stringify(storage['rewriteBlocks:ja']).length).toBeLessThan(100);
+        expect(storage.badRewrites[0].sentence).toBe(long.slice(0, 200));
+        expect(storage.badRewrites[0].hash).toEqual(expect.any(String));
+        jest.resetModules();
+        vocab = require('../src/lib/vocab.js');
+        await vocab.loadVocab();
+        expect(vocab.isBlocked(long, '食べる')).toBe(true);
+    });
+
+    test('keeps the most recently marked blocks; old whole-sentence entries still count', async () => {
+        storage['rewriteBlocks:ja'] = ['猫\u0000Old one.', ...Array.from({ length: vocabStore.MAX_BLOCKS }, (_, i) => `猫\u0000#${i}`)];
+        await vocab.loadVocab();
+        expect(vocab.isBlocked('Old one.', '猫')).toBe(true);
+        await vocab.markWrongHere('ja', '食べる', sentence, true);
+        expect(storage['rewriteBlocks:ja']).toHaveLength(vocabStore.MAX_BLOCKS);
+        expect(storage['rewriteBlocks:ja']).not.toContain('猫\u0000#0');
+        jest.resetModules();
+        vocab = require('../src/lib/vocab.js');
+        await vocab.loadVocab();
+        expect(vocab.isBlocked(sentence, '食べる')).toBe(true);
     });
 });
 

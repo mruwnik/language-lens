@@ -4,7 +4,7 @@
 import { debounce } from './utils.js';
 import { isKanji } from './textProcessing.js';
 import { isoLocal, localDay } from './fsrs.js';
-import { blockKey, migrate, itemsView, keyItems, rewriteOption } from './items.js';
+import { blockKey, asBlockKey, migrate, itemsView, keyItems, rewriteOption } from './items.js';
 import { readLanguage, displayKey } from './languageData.js';
 
 export { eligibleKeys } from './items.js';
@@ -43,7 +43,7 @@ export async function loadVocab() {
     const { [blocksKey(currentLang)]: blocks = [] } = await browser.storage.local.get([blocksKey(currentLang)]);
     const stored = await readLanguage(currentLang);
     // Blocks marked here may not have reached storage yet.
-    blocked = new Set([...blocks, ...(currentLang === previousLang ? blocked : [])]);
+    blocked = new Set([...blocks.map(asBlockKey), ...(currentLang === previousLang ? blocked : [])]);
     const data = migrate(stored);
     currentItems = itemsView(data);
     const byKey = Object.entries(keyItems(currentItems));
