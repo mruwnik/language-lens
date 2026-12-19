@@ -1,67 +1,48 @@
-# Privacy Policy for Kanji Companion
+# Language Lens privacy policy
 
-Last updated: [Current Date]
+Last updated: 2026-12-20
 
-## Overview
+Language Lens replaces some English words on pages you read with words in the language you are learning. To do that well it sends some page text to the language model (LLM) provider you choose. This page says what goes where, and when.
 
-Kanji Companion is committed to protecting your privacy. This policy explains what information we collect, how we use it, and what rights you have in relation to it.
+## Where Language Lens runs
 
-## Information We Collect
+- **Only on sites you allow.** A new install is on for lesswrong.com only. On other sites that look like reading material, a small prompt asks "Language Lens on this site?" once. Until you answer Yes, nothing from that site is sent anywhere. You can switch any site on or off from the popup. If you prefer, you can switch to a blocklist, which runs everywhere except the sites you list.
+- **Never on sensitive pages.** It skips mail, chat, banking and payments, password managers, cloud consoles and API-key pages, government tax and health sites, sign-in and checkout pages, and local and private-network addresses, unless you list that exact site yourself. It also skips any page with a password field, and pages that aren't http(s), such as local files.
+- **Never these parts of a page:** form fields, password fields, editable text, code blocks, inline code (a placeholder takes its place), and text hidden for screen readers. It runs in the top frame only, never in embedded frames.
 
-### Local Storage Data
-- **Known Words**: Words you've marked as known
-- **Kanji Familiarity**: Statistics about your familiarity with specific kanji
-- **Settings**: Your extension preferences
+## What leaves your browser
 
-All this data is stored locally on your device using browser storage. We do not collect or transmit this data to any external servers.
+1. **To your chosen LLM provider** (OpenAI, Anthropic or Google with your own API key, or your own OpenWebUI server):
+   - On a site where Language Lens is on, it sends sentences that contain a word from your vocabulary, as they come near the screen. It sends at most a few sentences per paragraph, and none longer than 500 characters.
+   - With them go the target language and the vocabulary entries those sentences use: the word, its reading and a short meaning.
+   - It sends no URLs, page titles or other tabs' text.
+   - "Suggest related words" sends your word list to the provider.
+   - Your API key goes only to its own provider's address. The OpenWebUI key goes only to the server you entered, and only over https (plain http only on this computer) and after you grant access to it.
+   - What the provider does with the text is set by its own terms.
+2. **To your own sync server, only if you set one up and log in.** It receives your vocabulary (the words, readings, meanings and English keys) and your learning events: which words were shown, hovered or graded, and when, with a random id for this browser. It never receives page text or URLs. The login token goes only to the server that issued it, over https (plain http only on this computer).
+3. **Pronunciation.** The speaker button uses your browser's speech voices. Some browsers' online voices send the word to their speech service.
 
-### Permissions Used
+Nothing else is sent. There are no analytics, no tracking and no advertising, and no data goes to the extension's authors.
 
-1. **Storage Permission**
-   - Purpose: To save your learning progress and preferences
-   - Storage is entirely local to your device
-   - No data is synced or uploaded to external servers
+## What is stored on your computer
 
-2. **Active Tab Permission**
-   - Purpose: To analyze text on web pages you're viewing
-   - Only activated when you're actively using the extension
-   - No information about your browsing is collected or transmitted
+- Your vocabulary, its review schedules and your settings.
+- Rewritten sentences, cached for 5 days so the same sentence isn't paid for twice.
+- Your token use, for the spending caps.
+- The first 200 characters of the last 200 sentences you marked "wrong here". These help tune the prompts, and they are included when you export.
+- Your API keys and sync login. These are kept in the extension's own database, where scripts running in web pages can't reach them.
 
-3. **Scripting Permission**
-   - Purpose: To modify web pages to display furigana and translations
-   - Only affects the current page you're viewing
-   - No scripts are loaded from external sources
+Removing the extension deletes all of this. The Export button saves your words and schedules, plus those "wrong here" sentence starts, to a file you choose.
 
-## Data Usage
+## Permissions
 
-- All processing happens locally on your device
-- No personal data is collected, stored, or transmitted
-- No analytics or tracking systems are implemented
-- No cookies are used
+- **Access to all sites:** to read and rewrite text on the sites you allow.
+- **Storage:** your vocabulary, settings and cache.
+- **Identity:** to log in to your own sync server.
+- **Alarms:** periodic sync.
+- **Access to a server you name (asked when needed):** your OpenWebUI or sync server.
+- **Firefox data collection:** "website content" (sentences sent to your LLM provider) is required. "Website activity" (learning events sent to your own sync server) is asked for only when you turn sync on.
 
-## Data Sharing
+## Open source
 
-We do not:
-- Collect personal information
-- Share any data with third parties
-- Use your data for advertising
-- Track your browsing history
-
-## Your Rights
-
-You have the right to:
-- Clear all stored data through your browser's extension settings
-- Disable the extension at any time
-- Control which websites the extension can access
-
-## Changes to This Policy
-
-We may update this privacy policy from time to time. We will notify you of any changes by posting the new privacy policy on this page.
-
-## Contact Us
-
-If you have any questions about this privacy policy, please create an issue on our GitHub repository.
-
-## Open Source
-
-Kanji Companion is open source software. You can review our code on GitHub to verify our privacy practices. 
+The code is on GitHub, where you can check all of this. Questions go in an issue there.

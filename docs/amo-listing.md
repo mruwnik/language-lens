@@ -38,10 +38,14 @@ Transform your daily browsing into a language learning experience! Language Lens
    - Select your target language from the dropdown
    - Available languages include Japanese, Chinese, Korean, Spanish, French, German, Polish, Welsh, and Latin
 
-4. **Optional: Configure Domain Filtering**
-   - Use "Domain Filtering" to control where the extension works
-   - Choose between blacklist (block specific sites) or whitelist (only work on specific sites)
-   - Add domain patterns like "example.com" or "*.example.org"
+4. **Choose Where It Runs**
+   - At first it runs only on lesswrong.com. On other sites with articles to read, it asks once: "Language Lens on this site?" Nothing is sent from a site before you say Yes.
+   - Switch the current site on or off from the popup, or edit the list under "Domain Filtering"
+   - Mail, chat, banking, password managers, cloud consoles, sign-in pages and similar sensitive sites are always skipped unless you list that exact site
+   - Prefer a blocklist? Switch the mode, and it runs everywhere except the sites you list
+
+5. **Optional: Sync With Your Own Server**
+   - If you run a learn server, log in to it under "Sync" to share your vocabulary and review schedules across browsers
 
 ## Using the Extension
 
@@ -66,9 +70,10 @@ Transform your daily browsing into a language learning experience! Language Lens
 
 ## Privacy & Data Usage
 
-• Your API key is stored locally and used only for translations  
-• Word lists and settings are stored in your browser  
-• No personal data is collected or shared  
-• Token usage is tracked locally for your reference
-• Sentences to be translated are sent to your selected AI provider - this is the only data that leaves your browser
+• On sites where it is on, sentences containing your vocabulary words go to the LLM provider you chose, with those words' entries. Nothing else from the page is sent: no URLs, form fields, code or hidden text.
+• Your API key goes only to its own provider, and is kept where web pages' scripts can't read it
+• If you turn on sync, your vocabulary and learning events (which words were shown, hovered or graded, and when) go to your own server. Page text never does.
+• Nothing goes anywhere else: no analytics, no tracking
+• Word lists, settings, token usage and a 5-day cache of rewritten sentences are stored in your browser
 
+Full details: PRIVACY.md in the repository.
