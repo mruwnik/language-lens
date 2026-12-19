@@ -10,7 +10,7 @@
 import { isKanji } from './textProcessing.js';
 
 // Part of every cache key: bump it when the prompt or validator changes what a rewrite means.
-export const PROMPT_VERSION = 11;
+export const PROMPT_VERSION = 12;
 
 const MIN_OVERLAP = 0.7;
 const MAX_FIELD_LENGTH = 60;
@@ -99,6 +99,13 @@ export const EXAMPLES = [
         segments: [{ t: 'Speed is more ' }, { w: 'important', item: '重要 (じゅうよう)', native: '重要', reading: 'じゅうよう' }, { t: ' than size.' }],
         note: '(The English keeps the comparison, so the word stays plain: not "より重要 than size".)',
     },
+    {
+        vocab: { 'pick up': [{ item: '拾う', native: '拾う', ruby: 'ひろう' }] },
+        text: 'She picked it up and left.',
+        candidates: text => [{ ...at(text, 'picked it up', 'pick up'), inner: { start: text.indexOf('it'), end: text.indexOf('it') + 2 } }],
+        segments: [{ t: 'She ' }, { w: 'pick up', item: '拾う (ひろう)', native: '拾った', reading: 'ひろった', note: 'past: picked up' }, { t: ' it and left.' }],
+        note: '(The word stands for "picked … up"; the words between stay English right after it.)',
+    },
 ].map(({ candidates, ...example }) => ({ ...example, candidates: candidates(example.text) }));
 
 const exampleText = EXAMPLES.map((ex, i) => {
@@ -117,7 +124,7 @@ In each sentence, a simple matcher has marked candidates as {index:text|key}, wh
 
 Rewrite each sentence as a list of segments:
 - {"t": "..."}: English text from the sentence.
-- {"w": "key", "item": "word (reading)", "native": "...", "reading": "...", "note": "..."}: a vocabulary word. "w" must be the key of one of that sentence's candidates. "item" is the word you picked, copied with its reading exactly as listed, e.g. "回 (かい)". "native" is that word inflected to fit the sentence (past, progressive, negative, or the te-form where the clause needs it), with no particle or English ending attached (学校, not 学校に; 文字, not 文字s); "reading" is its reading (kana for Japanese; an empty string if the language has no separate reading). Only when "native" differs from the listed word, add "note": one short English line naming the grammar it adds ("past: ate", "より = more than (comparative)", "〜ている: ongoing action"); otherwise leave "note" out.
+- {"w": "key", "item": "word (reading)", "native": "...", "reading": "...", "note": "..."}: a vocabulary word. "w" must be the key of one of that sentence's candidates. "item" is the word you picked, copied with its reading exactly as listed, e.g. "回 (かい)". "native" is that word inflected to fit the sentence (past, progressive, negative, or the te-form where the clause needs it), with no particle or English ending attached (学校, not 学校に; 文字, not 文字s). When a candidate has words between its verb and particle ({0:picked it up|pick up}), the word stands for the verb and particle only: put it where the verb is and copy the words between into the "t" right after it; "reading" is its reading (kana for Japanese; an empty string if the language has no separate reading). Only when "native" differs from the listed word, add "note": one short English line naming the grammar it adds ("past: ate", "より = more than (comparative)", "〜ている: ongoing action"); otherwise leave "note" out.
 ${allowsGrammar(level) ? '- {"g": "..."}: a target-language grammar element such as a particle.\n' : ''}
 Replace a candidate when its meaning here is the word's meaning. Keep it in English when:
 - the part of speech differs from the word: a noun never replaces a verb or modal (book = 本 does not replace "book a flight");
@@ -209,6 +216,7 @@ const numbers = text => [...text.normalize('NFKC').matchAll(/\d+(?:[.,]\d+)*|[a-
 // Apostrophes and hyphens belong to words ("doesn't", "well-known"), so they aren't compared.
 const punctuation = text => text.normalize('NFKC').match(/[.,!?;:()[\]"“”…—–]/g) ?? [];
 
+const squash = s => s.replace(/\s+/g, ' ').trim();
 const isText = v => typeof v === 'string' && v.length <= MAX_FIELD_LENGTH;
 
 // "native" and "reading" are free LLM text that gets cached, so they must stay a form of the
@@ -352,11 +360,20 @@ const validateSegments = (segments, sentence, level, vocab, lang) => {
     let negatedForms = 0;
     let comparedForms = 0;
 
+    // After a separated phrasal verb, its object must come next, in English: {object, particle}.
+    let between = null;
     for (const seg of segments) {
         const fields = seg && typeof seg === 'object' ? Object.keys(seg) : [];
-        if (fields.length === 1 && typeof seg.t === 'string') {
+        const isT = fields.length === 1 && typeof seg.t === 'string';
+        if (between && !(isT && squash(seg.t).toLowerCase().startsWith(squash(between.object).toLowerCase()))) {
+            reject(`"${between.object}" must follow its verb in English`);
+        }
+        if (isT) {
             out.push({ t: seg.t });
-            emitted.push(...tokens(seg.t).map(t => ({ t, written: true })));
+            const written = tokens(seg.t).map(t => ({ t, written: true }));
+            if (between) written.splice(tokens(between.object).length, 0, ...tokens(between.particle).map(t => ({ t, written: false })));
+            between = null;
+            emitted.push(...written);
             english += seg.t;
             numbersSaid.push(...numbers(seg.t));
         } else if (fields.length === 1 && isText(seg.g) && seg.g && allowsGrammar(level)) {
@@ -386,7 +403,11 @@ const validateSegments = (segments, sentence, level, vocab, lang) => {
             if (compared) comparedForms++;
             const note = native !== entry.native && (cleanNote(seg.note) ?? (compared ? COMPARATIVE_NOTE : null));
             out.push({ w: key, item: entry.item, native, reading, ...(note ? { note } : {}), c: unused[idx].index });
-            const { surface } = unused.splice(idx, 1)[0];
+            const c = unused.splice(idx, 1)[0];
+            const inner = c.inner && sentence.text.slice(c.inner.start, c.inner.end);
+            // The word stands for verb and particle; the object between stays English.
+            if (inner) between = { object: inner, particle: sentence.text.slice(c.inner.end, c.end) };
+            const surface = inner ? sentence.text.slice(c.start, c.inner.start) : c.surface;
             emitted.push(...tokens(surface).map(t => ({ t, written: false })));
             // A word written with a numeral (一緒, 一) adds no number of its own: it means its English.
             numbersSaid.push(...(formNumbers(entry.native).length ? numbers(surface) : formNumbers(native)));
@@ -394,6 +415,8 @@ const validateSegments = (segments, sentence, level, vocab, lang) => {
             reject(`unexpected segment ${JSON.stringify(seg)}`);
         }
     }
+
+    if (between) reject(`"${between.object}" must follow its verb in English`);
 
     const original = tokens(sentence.text);
     const available = new Map();

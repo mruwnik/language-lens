@@ -36,7 +36,8 @@ const select = (candidates, limit, rank) => candidates
 const fallbackFor = (sentence, rank) => {
     if (Math.abs(hash(sentence.text)) % DENSITY.fallbackSentencesPerWord !== 0) return null;
     return sentence.candidates
-        .filter(c => !AMBIGUOUS.has(c.key.toLowerCase()))
+        // A separated phrasal verb would swallow its object.
+        .filter(c => !AMBIGUOUS.has(c.key.toLowerCase()) && !c.inner)
         .sort(byRank(rank))[0] ?? null;
 };
 
@@ -172,8 +173,11 @@ const editsFor = (part, segments) => {
             if (!c || used.has(index) || c.start < pos) return null;
             used.add(index);
             gap(c.start);
-            edits.push({ kind: 'word', start: c.start, end: c.end, seg, surface: c.surface });
-            pos = c.end;
+            // A separated phrasal verb's word takes the verb's place; its particle is dropped
+            // with the English after it.
+            const end = c.inner ? c.start + part.text.slice(c.start, c.inner.start).trimEnd().length : c.end;
+            edits.push({ kind: 'word', start: c.start, end, seg, surface: c.surface });
+            pos = end;
         }
     }
     gap(part.text.length);

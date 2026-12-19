@@ -602,6 +602,24 @@ describe('sentences across inline markup', () => {
         expect(sentences.map(s => s.text)).toEqual(['Cats eat.', 'We eat fish.']);
     });
 
+    test.each([
+        ['in one node', '<p>Please turn the light off now.</p>'],
+        ['across markup', '<p>Please turn the light off <b>now</b>.</p>'],
+    ])('a phrasal verb with its object between shows the word at the verb, the object in English, %s', (_, html) => {
+        const { sentences, jobs } = plan(html, ['turn off']);
+        const [c] = sentences[0].candidates;
+        expect(c.surface).toBe('turn the light off');
+        renderJob(jobs[0], { [sentences[0].id]: [{ t: 'Please ' }, { w: 'turn off', item: 'turn off', native: '消して', reading: 'けして', c: 0 }, { t: ' the light now.' }] }, ctx({ words: { 'turn off': { native: '消す', ruby: 'けす' } } }));
+        expect(visibleText(document.querySelector('p'))).toBe('Please 消して the light now.');
+    });
+
+    test('a phrasal verb with its object between is never replaced locally', () => {
+        const things = ['light', 'radio', 'fan', 'heater', 'alarm', 'music', 'oven', 'tap', 'engine'];
+        const { sentences, jobs } = plan(things.map(t => `<p>Turn the ${t} off.</p>`).join(''), ['turn off']);
+        expect(sentences).toHaveLength(things.length);
+        expect(jobs.flatMap(job => job.parts).filter(part => part.fallback)).toEqual([]);
+    });
+
     test('a word split by markup stays English', () => {
         expect(plan('<p>The <b>c</b>at sat.</p>').sentences).toEqual([]);
     });

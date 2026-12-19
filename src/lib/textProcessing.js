@@ -135,8 +135,49 @@ export const buildMatcher = keys => {
     const after = `(?![\\p{L}\\p{N}_]|['’](?!s(?![\\p{L}\\p{N}_]))\\p{L})`;
     const pattern = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${alternation})${after}`, 'giu');
 
+    const separated = separableMatcher(keys);
     // The `i` flag also folds look-alikes such as ſ→s, which have no entry in formToKey.
-    return text => [...(text ?? '').matchAll(pattern)]
-        .map(m => ({ key: formToKey.get(normalizeSurface(m[0])), start: m.index, end: m.index + m[0].length, surface: m[0] }))
-        .filter(m => m.key !== undefined);
+    return text => {
+        const found = [...(text ?? '').matchAll(pattern)]
+            .map(m => ({ key: formToKey.get(normalizeSurface(m[0])), start: m.index, end: m.index + m[0].length, surface: m[0] }))
+            .filter(m => m.key !== undefined);
+        const split = separated(text ?? '').sort((a, b) => a.start - b.start)
+            .filter((m, i, all) => i === 0 || all[i - 1].end <= m.start);
+        // A separated phrasal verb wins over words inside it: the words between stay English.
+        return [...split, ...found.filter(m => !split.some(p => m.start < p.end && p.start < m.end))]
+            .sort((a, b) => a.start - b.start);
+    };
+};
+
+// Particles of phrasal verbs that can be separated from their verb ("turn the light off").
+const PARTICLES = new Set(['up', 'down', 'off', 'on', 'out', 'in', 'over', 'away', 'back', 'around', 'through']);
+// Words that end an object rather than belong to it ("look at it and up").
+const NOT_OBJECT = new Set(['and', 'or', 'but', 'to', 'of', 'for', 'with', 'at', 'from', 'by', 'as', 'that', 'which', 'who', 'if', 'when', 'then', 'than', ...PARTICLES]);
+const MAX_OBJECT_WORDS = 3;
+
+/** Two-word "verb particle" keys with up to 3 object words between: `inner` is the object. */
+const separableMatcher = keys => {
+    const verbs = new Map(); // particle -> verb form -> key
+    keys.forEach(key => {
+        const words = key.trim().toLowerCase().split(/\s+/);
+        if (words.length !== 2 || !PARTICLES.has(words[1])) return;
+        if (!verbs.has(words[1])) verbs.set(words[1], new Map());
+        [words[0], ...verbForms(words[0])].forEach(form => {
+            if (!verbs.get(words[1]).has(form)) verbs.get(words[1]).set(form, key);
+        });
+    });
+    const patterns = [...verbs].map(([particle, forms]) => [forms, new RegExp(
+        `(?<![\\p{L}\\p{N}_])(${[...forms.keys()].sort((a, b) => b.length - a.length).map(escapeRegex).join('|')})`
+        + `((?:\\s+[\\p{L}\\p{N}'’]+){1,${MAX_OBJECT_WORDS}}?)\\s+${particle}(?![\\p{L}\\p{N}_'’])`,
+        'giu',
+    )]);
+    return text => patterns.flatMap(([forms, pattern]) => [...text.matchAll(pattern)].flatMap(m => {
+        const object = m[2].trim();
+        if (object.split(/\s+/).some(w => NOT_OBJECT.has(w.toLowerCase()))) return [];
+        const key = forms.get(m[1].toLowerCase());
+        const start = m.index + m[1].length + m[2].indexOf(object);
+        return key === undefined ? [] : [{
+            key, start: m.index, end: m.index + m[0].length, surface: m[0], inner: { start, end: start + object.length },
+        }];
+    }));
 };

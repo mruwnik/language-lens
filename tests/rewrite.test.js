@@ -375,6 +375,32 @@ describe('parseRewrites', () => {
         expect(parseRewrites(reply([{ id: 'x', segments }]), [s], 0, { can: [word('缶', 'かん')] }, 'ja').x[1].c).toBe(1);
     });
 
+    describe('a phrasal verb with its object between', () => {
+        const text = 'Please turn the light off now.';
+        const start = text.indexOf('turn');
+        const s = { id: 'x', text, candidates: [{ key: 'turn off', start, end: text.indexOf(' now'), surface: 'turn the light off', inner: { start: start + 5, end: start + 14 } }] };
+        const v = { 'turn off': [word('消す', 'けす')] };
+        const off = { w: 'turn off', item: '消す', native: '消して', reading: 'けして', note: 'te-form: please …' };
+
+        test('is shown whole to the model', () => {
+            expect(buildRewritePrompt([s], v, 'ja')).toContain('{0:turn the light off|turn off}');
+        });
+
+        test('the word stands for verb and particle, and the object follows it in English', () => {
+            expect(accepts(s, [{ t: 'Please ' }, off, { t: ' the light now.' }], v)).toBe(true);
+        });
+
+        test.each([
+            ['the object dropped', [{ t: 'Please ' }, off, { t: ' now.' }]],
+            ['the object changed', [{ t: 'Please ' }, off, { t: ' the lamp now.' }]],
+            ['the object before the word', [{ t: 'Please the light ' }, off, { t: ' now.' }]],
+            ['the particle kept as well', [{ t: 'Please ' }, off, { t: ' the light off now.' }]],
+            ['nothing after the word', [{ t: 'Please ' }, off]],
+        ])('rejects %s', (_, segments) => {
+            expect(accepts(s, segments, v)).toBe(false);
+        });
+    });
+
     test('a grammar segment at level 0 is dropped, not the whole sentence', () => {
         expect(parseRewrites(reply([{ id: 's1', segments: [...good.slice(0, 3), { g: 'で' }, ...good.slice(3)] }]), [s1], 0, vocab)).toMatchObject({ s1: good });
     });

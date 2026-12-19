@@ -90,6 +90,26 @@ describe('buildMatcher', () => {
         expect(keysIn(buildMatcher([key]), text)).toEqual(expected);
     });
 
+    test.each([
+        ['turn off', 'Turn the light off.', 'Turn the light off', 'the light'],
+        ['pick up', 'She picked it up.', 'picked it up', 'it'],
+        ['turn off', 'He turned the old kitchen radio off.', null, null],
+        ['give up', 'Give up to three.', 'Give up', undefined],
+        ['look up', 'Look at it and up.', null, null],
+        ['turn off', 'Turn, then off.', null, null],
+    ])('separable %p in %p', (key, text, surface, inner) => {
+        const found = buildMatcher([key])(text);
+        if (surface === null) return expect(found).toEqual([]);
+        expect(found.map(c => c.surface)).toEqual([surface]);
+        const [c] = found;
+        expect(c.inner && text.slice(c.inner.start, c.inner.end)).toBe(inner);
+    });
+
+    test('a separable phrasal verb wins over words inside it', () => {
+        const found = buildMatcher(['pick up', 'pick', 'book'])('Pick the book up.');
+        expect(found.map(c => [c.key, c.surface])).toEqual([['pick up', 'Pick the book up']]);
+    });
+
     test('an exact key wins over another key\'s inflection', () => {
         const matcher = buildMatcher(['see', 'saw']);
         expect(keysIn(matcher, 'I saw a saw.')).toEqual([['saw', 'saw'], ['saw', 'saw']]);
