@@ -21,7 +21,7 @@ const addListener = name => jest.fn(fn => { listeners[name] = fn; });
 global.browser = {
     // A failure stored before this start.
     storage: { local: { get: jest.fn(async key => (key === 'llmStatus' ? { llmStatus: { error: 'x', at: 1 } } : {})), set: jest.fn() } },
-    runtime: { onMessage: { addListener: addListener('message') }, onConnect: { addListener: addListener('connect') }, onStartup: { addListener: addListener('startup') } },
+    runtime: { id: 'ext', getURL: path => `moz-extension://ext/${path}`, onMessage: { addListener: addListener('message') }, onConnect: { addListener: addListener('connect') }, onStartup: { addListener: addListener('startup') } },
     alarms: { onAlarm: { addListener: addListener('alarm') }, get: async () => undefined, create: (...args) => alarms.push(args) },
     action: { setIcon: jest.fn(), setTitle: jest.fn(), setBadgeText: jest.fn(async badge => { badges.push(badge); }), setBadgeBackgroundColor: jest.fn() },
 };
@@ -30,8 +30,10 @@ const { loadLlmSettings } = require('../src/lib/settings.js');
 loadLlmSettings.mockResolvedValue({ llmProvider: 'anthropic', llmModel: 'claude-haiku-5-5', apiKey: 'k', dailyCostLimit: 1 });
 require('../src/background/background.js');
 
-const sendMessage = message => new Promise(resolve => {
-    expect(listeners.message(message, {}, resolve)).toBe(true);
+const POPUP = { id: 'ext', url: 'moz-extension://ext/popup.html' };
+const PAGE = { id: 'ext', url: 'https://page.example/x', tab: { id: 3 } };
+const sendMessage = (message, sender = POPUP) => new Promise(resolve => {
+    expect(listeners.message(message, sender, resolve)).toBe(true);
 });
 
 test('a stored LLM failure shows the badge on start', async () => {
@@ -78,15 +80,63 @@ test('icon state reads spend across all models against the dollar cap', async ()
     expect(browser.action.setTitle).toHaveBeenLastCalledWith({ title: 'Approaching daily spending cap (90%)' });
 });
 
-test('rewrites stream over a port', async () => {
+test('pages may only record what they showed; everything else needs an extension page', async () => {
+    const { handleRequestNewWords } = require('../src/background/rewriter.js');
+    browser.storage.local.get.mockResolvedValue({});
+    for (const message of [
+        { type: 'SYNC_LOGIN', server: 'https://evil.example' }, { type: 'SYNC_LOGOUT' }, { type: 'SYNC_NOW' },
+        { type: 'UPDATE_VOCAB', lang: 'ja', update: {} }, { type: 'REQUEST_NEW_WORDS', payload: {} }, { type: 'SETTINGS_UPDATED' },
+    ]) {
+        await expect(sendMessage(message, PAGE)).resolves.toEqual({ error: expect.stringMatching(/not allowed/) });
+    }
+    expect(handleRequestNewWords).not.toHaveBeenCalled();
+    expect(browser.storage.local.set).not.toHaveBeenCalled();
+    // Firefox for Android opens the popup in a tab.
+    await expect(sendMessage({ type: 'SYNC_NOW' }, { ...POPUP, tab: { id: 4 } })).resolves.toEqual({ state: 'off' });
+    await expect(sendMessage({ type: 'REVIEW_SLOT', now: 0 }, PAGE)).resolves.toEqual({ ok: expect.any(Boolean) });
+});
+
+test('a language must look like a language code, and page messages are bounded', async () => {
+    browser.storage.local.get.mockResolvedValue({});
+    for (const lang of ['syncAuth', 'anthropicApiKey', '__proto__', 'ja:x', undefined]) {
+        await expect(sendMessage({ type: 'RECORD_EVENTS', lang, events: [] }, PAGE)).resolves.toEqual({ error: expect.stringMatching(/language/) });
+        await expect(sendMessage({ type: 'UPDATE_VOCAB', lang, update: {} })).resolves.toEqual({ error: expect.stringMatching(/language/) });
+    }
+    await expect(sendMessage({ type: 'LEARN_READING', item: '猫', reading: 'ねこ' }, PAGE)).resolves.toEqual({ error: expect.stringMatching(/language/) });
+    const huge = { type: 'MARK_BAD_REWRITE', lang: 'ja', item: '猫', sentence: 'x'.repeat(2e6) };
+    await expect(sendMessage(huge, PAGE)).resolves.toEqual({ error: expect.stringMatching(/too large/) });
+    expect(browser.storage.local.set).not.toHaveBeenCalled();
+});
+
+test('rewrite requests are checked like messages', async () => {
+    const { handleRewrite } = require('../src/background/rewriter.js');
     const posted = [];
     const port = {
+        sender: PAGE,
         postMessage: msg => posted.push(msg),
         onMessage: { addListener: fn => { port.receive = fn; } },
         onDisconnect: { addListener: fn => { port.disconnected = fn; } },
     };
     listeners.connect(port);
-    port.receive({ type: 'REWRITE', payload: { sentences: [] } });
+    port.receive({ type: 'REWRITE', payload: { sentences: [], lang: 'syncAuth' } });
+    port.receive({ type: 'REWRITE', payload: { sentences: 'no', lang: 'ja' } });
+    port.receive({ type: 'CANCEL', ids: 'all of them' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(handleRewrite).not.toHaveBeenCalled();
+    expect(posted).toEqual([{ type: 'TRANSLATION_COMPLETE' }, { type: 'TRANSLATION_COMPLETE' }]);
+    port.disconnected();
+});
+
+test('rewrites stream over a port', async () => {
+    const posted = [];
+    const port = {
+        sender: PAGE,
+        postMessage: msg => posted.push(msg),
+        onMessage: { addListener: fn => { port.receive = fn; } },
+        onDisconnect: { addListener: fn => { port.disconnected = fn; } },
+    };
+    listeners.connect(port);
+    port.receive({ type: 'REWRITE', payload: { sentences: [], lang: 'ja' } });
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(posted).toEqual([{ type: 'TRANSLATION_COMPLETE' }]);
 

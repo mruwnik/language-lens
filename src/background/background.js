@@ -67,9 +67,6 @@ const handleMessage = async request => {
             await repairSavedModels();
             await updateExtensionIcon();
             return {};
-        case 'TOKEN_COUNT_UPDATED':
-            await updateExtensionIcon();
-            return {};
         default: {
             const result = handleVocabMessage(request) ?? handleSyncMessage(request);
             if (result) return result;
@@ -79,11 +76,36 @@ const handleMessage = async request => {
     }
 };
 
-// One-shot requests (popup). sendResponse + `return true` works in both Firefox and Chrome.
+// Pages' content scripts are less trusted than extension pages (a compromised renderer can
+// send anything), so they may only record what they showed.
+const PAGE_MESSAGES = new Set(['RECORD_SHOWN', 'RECORD_EVENTS', 'LEARN_READING', 'REVIEW_SLOT', 'MARK_BAD_REWRITE']);
+const MAX_PAGE_MESSAGE_CHARS = 1_000_000;
+const LANG = /^[a-z]{2,3}(-[A-Z]{2})?$/;
+const LANG_MESSAGES = new Set(['RECORD_SHOWN', 'RECORD_EVENTS', 'LEARN_READING', 'MARK_BAD_REWRITE', 'UPDATE_VOCAB']);
+
+// By URL, not `sender.tab`: Firefox for Android opens the popup in a tab.
+const fromExtensionPage = sender => sender?.id === browser.runtime.id
+    && Boolean(sender.url?.startsWith(browser.runtime.getURL('')));
+
+/** Why the request is refused, or null. `lang` becomes a storage key, so it must be a code. */
+const refusal = (request, sender) => {
+    const page = !fromExtensionPage(sender);
+    if (page && !PAGE_MESSAGES.has(request?.type)) return `${request?.type} is not allowed from pages`;
+    if (page && JSON.stringify(request).length > MAX_PAGE_MESSAGE_CHARS) return 'Message too large';
+    if (LANG_MESSAGES.has(request?.type) && !LANG.test(request.lang)) return 'Not a language code';
+    return null;
+};
+
+// One-shot requests. sendResponse + `return true` works in both Firefox and Chrome.
 browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
-    handleMessage(request).then(sendResponse, err => sendResponse({ error: err.message }));
+    const refused = refusal(request, sender);
+    if (refused) sendResponse({ error: refused });
+    else handleMessage(request).then(sendResponse, err => sendResponse({ error: err.message }));
     return true;
 });
+
+const validRewrite = request => request.type === 'REWRITE' && LANG.test(request.payload?.lang)
+    && Array.isArray(request.payload.sentences) && JSON.stringify(request).length <= MAX_PAGE_MESSAGE_CHARS;
 
 // Streaming rewrites (content script). The tab sends CANCEL {ids} for text it no longer shows;
 // a disconnect cancels everything it asked for.
@@ -114,11 +136,16 @@ browser.runtime.onConnect.addListener(port => {
     };
     port.onMessage.addListener(request => {
         if (request?.type === 'CANCEL') {
+            if (!Array.isArray(request.ids)) return;
             cancelledIds.push(...request.ids);
             cancels.forEach(cancel => cancel(request.ids));
             return;
         }
         if (request?.type !== 'REWRITE') return;
+        if (!validRewrite(request)) {
+            channel.send({ type: 'TRANSLATION_COMPLETE' });
+            return;
+        }
         handleRewrite(request.payload, channel)
             .catch(err => {
                 console.error('Rewrite failed:', err);
