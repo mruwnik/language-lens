@@ -46,7 +46,9 @@
     "permissions": [
       "storage",
       "activeTab",
-      "scripting"
+      "scripting",
+      "identity",
+      "alarms"
     ],
 
     "host_permissions": [

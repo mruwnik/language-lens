@@ -204,8 +204,110 @@ export const recordEvents = (lang, events = [], source = 'lens') => write(lang, 
     return touched.size > 0;
 }).then(({ outbox }) => ({ queued: outbox.length }));
 
-/** For sync.js: runs `change({data, outbox})` inside the writer. */
-export const changeLang = (lang, change) => write(lang, change);
+const STATE_FIELDS = ['stability', 'difficulty', 'last_review', 'due', 'reps', 'lapses', 'confirmed', 'retired', 'capped'];
+const SERVER_FIELDS = ['gloss', 'note', 'kind', 'level'];
+
+/** Moves a local item, and its queued entries, to an id the server doesn't use for another word. */
+const rename = (data, outbox, from, to) => {
+    outbox.forEach(e => {
+        if (e.item === from) e.item = to;
+    });
+    if (!Object.hasOwn(data.items, from)) return;
+    const moving = data.items[from];
+    delete data.items[from];
+    if (Object.hasOwn(data.items, to)) {
+        const into = data.items[to];
+        const added = moving.keys.filter(k => !into.keys.includes(k));
+        into.keys = [...into.keys, ...added];
+        if (into.synced && added.length) outbox.push({ id: uuid(), ts: isoLocal(), item: to, keys: into.keys, source: 'lens' });
+    } else {
+        put(data.items, to, { ...moving, synced: false });
+    }
+};
+
+const tagFor = (item, id) => item?.reading || item?.keys?.[0] || 'word';
+
+/** What to do with a rejected entry; returns true to keep it queued. */
+const handleRejection = (data, outbox, rejection) => {
+    const { item: id, error } = rejection;
+    const local = Object.hasOwn(data.items, id ?? '') ? data.items[id] : null;
+    if (error === 'budget') return true;
+    if (error === 'conflict' && local?.synced && rejection.server) {
+        // The server's reading of the same word was corrected since these were queued.
+        outbox.forEach(e => {
+            if (e.item === id && e.reading) e.reading = rejection.server;
+        });
+        return true;
+    }
+    if (error === 'conflict' || error === 'ambiguous') {
+        const reading = local?.reading ?? '';
+        const match = (rejection.candidates ?? []).find(c =>
+            Object.hasOwn(data.items, c) && c !== id && (data.items[c].reading ?? '') === reading);
+        const to = match ?? `${front(id)}#${tagFor(local, id)}`;
+        if (to !== id) {
+            rename(data, outbox, id, to);
+            return true;
+        }
+    }
+    console.error('Sync rejected an entry; dropping it:', rejection);
+    return false;
+};
+
+/**
+ * Adopts server items: their fields and state replace the local ones and queued events are
+ * refolded on top. A local item not yet synced that turns out to mean another word than the
+ * server's item of the same id moves to a tagged id; one that is the same word joins it.
+ */
+const adopt = (data, outbox, serverItem) => {
+    const id = serverItem.item;
+    let local = Object.hasOwn(data.items, id) ? data.items[id] : null;
+    if (local && !local.synced && local.reading && serverItem.reading && local.reading !== serverItem.reading) {
+        rename(data, outbox, id, `${front(id)}#${local.reading}`);
+        local = null;
+    }
+    const item = local ?? put(data.items, id, newItem({ origin: 'server' }))[id];
+    const extraKeys = (item.keys ?? []).filter(k => !(serverItem.keys ?? []).includes(k));
+    if (!item.synced && extraKeys.length) {
+        // Automatic, so the server adds them to its keys rather than replacing those.
+        outbox.push({ id: uuid(), ts: isoLocal(), item: id, keys: [...serverItem.keys, ...extraKeys], source: 'lens' });
+    }
+    item.keys = [...(serverItem.keys ?? []), ...(item.synced ? [] : extraKeys)];
+    if (serverItem.reading) item.reading = serverItem.reading;
+    else delete item.reading;
+    SERVER_FIELDS.forEach(f => {
+        if (serverItem[f] != null) item[f] = serverItem[f];
+    });
+    item.base = Object.fromEntries(STATE_FIELDS.map(f => [f, serverItem[f] ?? null]));
+    item.synced = true;
+    item.seq = serverItem.seq;
+    return id;
+};
+
+/**
+ * Applies a /learn/sync response. `sent`: outbox ids in the request, which leave the outbox
+ * unless kept by a rejection. `sync`: {server, deck, cursor, config} to remember.
+ */
+export const applySync = (lang, { sent = [], response, sync, reset = false }) => write(lang, ({ data, outbox }) => {
+    if (reset) Object.values(data.items).forEach(item => { item.synced = false; });
+    const kept = new Set();
+    const touched = new Set();
+    (response.rejected ?? []).forEach(rejection => {
+        if (handleRejection(data, outbox, rejection) && rejection.id) kept.add(rejection.id);
+        touched.add(rejection.item);
+    });
+    const acked = new Set(sent.filter(id => !kept.has(id)));
+    const remaining = outbox.filter(e => !acked.has(e.id));
+    outbox.splice(0, outbox.length, ...remaining);
+    (response.items ?? []).forEach(serverItem => touched.add(adopt(data, outbox, serverItem)));
+    outbox.forEach(e => touched.add(e.item));
+    refold(data, outbox, [...touched].filter(id => typeof id === 'string'));
+    data.sync = { ...sync, at: new Date().toISOString() };
+    return true;
+}, { defaults: true }).then(({ data, outbox }) => ({
+    renamed: (response.rejected ?? []).some(r => r.error === 'conflict' || r.error === 'ambiguous'),
+    data,
+    outbox,
+}));
 
 let onRecorded = () => {};
 /** Lets sync start early once enough events queue up. */

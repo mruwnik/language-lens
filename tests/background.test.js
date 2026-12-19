@@ -15,12 +15,14 @@ jest.mock('../src/background/rewriter.js', () => ({
 const listeners = {};
 // Outlives the clearAllMocks before each test, which would hide calls made at start.
 const badges = [];
+const alarms = [];
 const addListener = name => jest.fn(fn => { listeners[name] = fn; });
 
 global.browser = {
     // A failure stored before this start.
     storage: { local: { get: jest.fn(async key => (key === 'llmStatus' ? { llmStatus: { error: 'x', at: 1 } } : {})), set: jest.fn() } },
     runtime: { onMessage: { addListener: addListener('message') }, onConnect: { addListener: addListener('connect') } },
+    alarms: { onAlarm: { addListener: addListener('alarm') }, get: async () => undefined, create: (...args) => alarms.push(args) },
     action: { setIcon: jest.fn(), setTitle: jest.fn(), setBadgeText: jest.fn(async badge => { badges.push(badge); }), setBadgeBackgroundColor: jest.fn() },
 };
 
@@ -34,7 +36,14 @@ const sendMessage = message => new Promise(resolve => {
 
 test('a stored LLM failure shows the badge on start', async () => {
     await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setTimeout(resolve, 0));
     expect(badges).toEqual([{ text: '!' }]);
+});
+
+test('sync is scheduled on start and answers messages, off until enabled', async () => {
+    expect(alarms).toEqual([['lens-sync', { periodInMinutes: 15 }]]);
+    expect(listeners.alarm).toBeDefined();
+    await expect(sendMessage({ type: 'SYNC_NOW' })).resolves.toEqual({ state: 'off' });
 });
 
 test('saved models are repaired on start and when settings change', async () => {

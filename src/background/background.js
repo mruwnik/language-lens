@@ -3,7 +3,8 @@ import { loadLlmSettings, repairSavedModels } from '../lib/settings.js';
 import { getTokenUsage, getDateKey, getMonthStartKey } from '../lib/tokenCounter.js';
 import { loadCache } from '../lib/translationCache.js';
 import { handleRewrite, handleRequestNewWords, llmConfigured } from './rewriter.js';
-import { handleVocabMessage } from './vocabStore.js';
+import { handleVocabMessage, onEventsRecorded } from './vocabStore.js';
+import { handleSyncMessage, onAlarm, onRecorded, startSync } from './sync.js';
 import { restoreBadge } from './llmStatus.js';
 
 const ICONS = {
@@ -97,8 +98,8 @@ const handleMessage = async request => {
             await updateExtensionIcon();
             return {};
         default: {
-            const vocabResult = handleVocabMessage(request);
-            if (vocabResult) return vocabResult;
+            const result = handleVocabMessage(request) ?? handleSyncMessage(request);
+            if (result) return result;
             console.warn(`Unknown message type: ${request?.type}`);
             return {};
         }
@@ -153,6 +154,11 @@ browser.runtime.onConnect.addListener(port => {
             .finally(() => updateExtensionIcon().catch(() => {}));
     });
 });
+
+// Registered synchronously, so an alarm that wakes the background is delivered.
+browser.alarms?.onAlarm.addListener(onAlarm);
+onEventsRecorded(onRecorded);
+startSync().catch(err => console.error('Sync failed to start:', err));
 
 // Old installs can have a retired model saved, which would fail every request.
 Promise.all([loadCache(), repairSavedModels(), restoreBadge()])
