@@ -1,126 +1,109 @@
-/**
- * @fileoverview Text processing utilities for Japanese-English translation
- * Provides functions for text normalization, word extraction, sentence splitting,
- * and other text manipulation tasks with special handling for Japanese text.
- * 
- * @version 1.0.0
- * @module textProcessing
- */
+const KANJI = /[㐀-䶿一-龯豈-﫿]/u;
 
-/** @typedef {{en: string, native?: string, ruby?: string, useKanji?: boolean}} Word */
-
-// Constants
-const KANJI = {
-    COMMON: [0x4e00, 0x9faf],
-    EXT_A: [0x3400, 0x4dbf],
-    COMPAT: [0xf900, 0xfaff]
-};
-
-const PATTERNS = {
-    SENTENCE: /([。．.!?！？]+\s*)/g,
-    WORD: /\b\w+\b/gi,
-    KANJI: new RegExp(
-        Object.values(KANJI)
-            .map(([s, e]) => `\\u{${s.toString(16)}}-\\u{${e.toString(16)}}`)
-            .join(''),
-        'u'
-    )
-};
-
-// Text normalization
-export const normalizeText = text =>
-    typeof text === 'string'
-        ? text.normalize('NFKC').toLowerCase().trim()
-        : '';
-
-// Japanese text utilities
 export const isKanji = char =>
-    typeof char === 'string' &&
-    char.length === 1 &&
-    PATTERNS.KANJI.test(char);
+    typeof char === 'string' && char.length === 1 && KANJI.test(char);
 
-export const createRubyElement = (base, reading) =>
-    base && reading
-        ? `<ruby>${base}<rt>${reading}</rt></ruby>`
-        : base || '';
+const SENTENCE = /[^.!?。！？]+(?:[.!?。！？]+|$)/g;
 
-// Word processing
-export const extractWords = text => {
-    if (!text) return [];
-    
-    const normalized = normalizeText(text);
-        
-    if (!PATTERNS.KANJI.test(normalized)) {
-        return normalized.match(PATTERNS.WORD) ?? [];
+/** Sentences with offsets into `text`, so matches can be mapped back onto DOM text nodes. */
+export const splitSentences = text => {
+    if (typeof text !== 'string') return [];
+    return [...text.matchAll(SENTENCE)]
+        .map(m => {
+            const lead = m[0].length - m[0].trimStart().length;
+            const trimmed = m[0].trim();
+            const start = m.index + lead;
+            return { text: trimmed, start, end: start + trimmed.length };
+        })
+        .filter(s => s.text);
+};
+
+// Function words whose regular "inflections" are mostly different words (he→her, we→wed, she→shed).
+const NO_INFLECT = new Set(`
+    i you he she it we they me him her us them my your his its our their this that these those
+    a an the and or but if so not no yes what when where who whom whose why how which
+    to of in on at by for with from up down out over under about
+    hello goodbye please sorry thankyou thanks now today tomorrow yesterday
+`.split(/\s+/).filter(Boolean));
+
+// Complete form lists: these replace the regular rules for the key.
+const IRREGULAR = {
+    eat: ['eats', 'ate', 'eaten', 'eating'],
+    drink: ['drinks', 'drank', 'drunk', 'drinking'],
+    sleep: ['sleeps', 'slept', 'sleeping'],
+    go: ['goes', 'went', 'gone', 'going'],
+    come: ['comes', 'came', 'coming'],
+    speak: ['speaks', 'spoke', 'spoken', 'speaking'],
+    read: ['reads', 'reading'],
+    write: ['writes', 'wrote', 'written', 'writing'],
+    see: ['sees', 'saw', 'seen', 'seeing'],
+    hear: ['hears', 'heard', 'hearing'],
+    good: ['better', 'best'],
+    bad: ['worse', 'worst'],
+    new: ['newer', 'newest'],
+    person: ['people', 'persons'],
+    man: ['men'],
+    woman: ['women'],
+    child: ['children'],
+};
+
+const VOWEL = /[aeiou]/;
+const doublesFinal = w =>
+    /[^aeiou][aeiou][^aeiouwxy]$/.test(w) && (w.match(/[aeiou]+/g) ?? []).length === 1;
+
+const regularForms = w => {
+    const consonantY = /[^aeiou]y$/.test(w);
+    const stem = consonantY ? w.slice(0, -1) + 'i' : w;
+    const plural = consonantY ? stem + 'es' : /(s|x|z|ch|sh|o)$/.test(w) ? w + 'es' : w + 's';
+
+    if (/e$/.test(w) && !/(ee|ye|oe)$/.test(w)) {
+        const ing = /ie$/.test(w) ? w.slice(0, -2) + 'ying' : w.slice(0, -1) + 'ing';
+        return [plural, w + 'd', ing, w + 'r', w + 'st'];
     }
-        
-    const words = new Set();
-    let current = '';
-    
-    [...normalized].forEach(char => {
-        if (isKanji(char)) {
-            if (current) words.add(current);
-            words.add(char);
-            current = '';
-        } else {
-            current += char;
-        }
-    });
-    
-    if (current) words.add(current);
-    return [...words];
+    const base = doublesFinal(w) ? w + w.at(-1) : stem;
+    const ing = (doublesFinal(w) ? w + w.at(-1) : w) + 'ing';
+    return [plural, base + 'ed', ing, base + 'er', base + 'est'];
 };
 
-export const containsAnyWord = (text, words) => {
-    if (!text || !Array.isArray(words)) return false;
-    
-    const normalized = normalizeText(text);
-    const textWords = normalized.match(PATTERNS.WORD) ?? [];
-    
-    return words.some(word => 
-        typeof word === 'string' &&
-        textWords.includes(word.toLowerCase())
-    );
+const inflect = key => {
+    const words = key.toLowerCase().split(/\s+/);
+    const last = words.pop();
+    const prefix = words.length ? words.join(' ') + ' ' : '';
+    let forms;
+    if (IRREGULAR[last]) forms = IRREGULAR[last];
+    else if (NO_INFLECT.has(last) || last.length < 3 || !VOWEL.test(last)) forms = [];
+    else forms = regularForms(last);
+    return forms.map(f => prefix + f);
 };
 
-// Sentence processing
-export const splitIntoSentences = text =>
-    typeof text === 'string'
-        ? text.split(PATTERNS.SENTENCE)
-            .map(s => s.trim())
-            .filter(Boolean)
-        : [];
-
+const escapeRegex = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const normalizeSurface = s => s.toLowerCase().replace(/\s+/g, ' ');
 
 /**
- * Splits two strings into matching sentence-like chunks
- * and returns an array of [originalChunk, transformedChunk] pairs.
- * Rejoining all originalChunks will produce the original string exactly,
- * and rejoining all transformedChunks will reproduce the transformed string.
- *
- * @param {string} original    - The original text.
- * @param {string} transformed - The transformed (partially translated) text.
- * @returns {[string, string][]} - An array of pairs [originalSentence, transformedSentence].
+ * Returns `text => [{key, start, end, surface}]` finding vocabulary words and their
+ * English inflections at word boundaries. `key` keeps the vocabulary's original casing.
  */
-export const createSentencePairs = (original, transformed) => {
-    // Regex explanation:
-    //  - [^.!?]+   : match one or more characters that are not ., !, or ?
-    //  - (?:[.!?]+|$) : followed by one or more punctuation chars .!? OR end-of-string
-    //  - \s*       : consume trailing whitespace (if any)
-    const SENTENCE_REGEX = /[^.!?]+(?:[.!?]+|$)\s*/g;
-  
-    // Extract chunks from both original and transformed
-    const originalChunks   = original.match(SENTENCE_REGEX)   || [];
-    const transformedChunks = transformed.match(SENTENCE_REGEX) || [];
-  
-    // Check that both splits yield the same number of chunks
-    if (originalChunks.length !== transformedChunks.length) {
-      throw new Error(
-        "Mismatch in the number of detected sentences. " +
-        "Ensure that both texts contain the same number of sentence-like segments."
-      );
-    }
-  
-    // Pair them up
-    return originalChunks.map((chunk, i) => [chunk, transformedChunks[i]]);
-  }
+export const buildMatcher = keys => {
+    const formToKey = new Map();
+    keys.forEach(key => {
+        const base = normalizeSurface(key.trim());
+        if (base && !formToKey.has(base)) formToKey.set(base, key);
+    });
+    keys.forEach(key => inflect(key.trim()).forEach(form => {
+        if (!formToKey.has(form)) formToKey.set(form, key);
+    }));
+    if (!formToKey.size) return () => [];
+
+    const alternation = [...formToKey.keys()]
+        .sort((a, b) => b.length - a.length)
+        .map(f => escapeRegex(f).replace(/ /g, '\\s+'))
+        .join('|');
+    const pattern = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${alternation})(?![\\p{L}\\p{N}_])`, 'giu');
+
+    return text => [...(text ?? '').matchAll(pattern)].map(m => ({
+        key: formToKey.get(normalizeSurface(m[0])),
+        start: m.index,
+        end: m.index + m[0].length,
+        surface: m[0],
+    }));
+};
