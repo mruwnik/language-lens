@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals';
-import { textHolders, takeText, releaseText, renderNode, restoreOriginals, resetProcessed, endHover, wordContext } from '../src/content/dom.js';
+import { textHolders, takeText, releaseText, renderNode, restoreOriginals, resetProcessed, endHover, wordContext, redrawWords } from '../src/content/dom.js';
 import { planRuns, piecesFor } from '../src/content/pipeline.js';
 import { createSeenTracker } from '../src/content/seen.js';
 import { buildMatcher } from '../src/lib/textProcessing.js';
@@ -114,6 +114,32 @@ describe('local fallback', () => {
         expect(word.querySelector(':scope > ruby').textContent).toBe('食た');
         expect(visibleText(word)).toBe('食べる');
         expect(word.querySelector('.language-lens-tooltip-original').textContent).toBe('eat');
+    });
+});
+
+describe('redrawing in place', () => {
+    test('a word\'s furigana follow its item without replacing the element', () => {
+        document.body.innerHTML = '<p>We eat.</p>';
+        const c = ctx();
+        renderNode(document.querySelector('p').firstChild, [
+            { start: 0, end: 7, segments: [{ t: 'We ' }, { w: 'eat', item: 'eat', native: '食べた', reading: 'たべた' }, { t: '.' }], candidates: [{ key: 'eat', surface: 'eat' }] },
+        ], c);
+        const word = document.querySelector('.language-lens-word');
+        expect(word.querySelector(':scope > ruby')).not.toBeNull();
+        redrawWords(new Set(['eat']), { ...c.items, eat: { ...c.items.eat, useKanji: true } }, c.settings);
+        expect(document.querySelector('.language-lens-word')).toBe(word);
+        expect(word.querySelector(':scope > ruby')).toBeNull();
+        expect(visibleText(word)).toBe('食べた');
+        expect(word.querySelector('.language-lens-tooltip')).not.toBeNull();
+    });
+
+    test('a local replacement takes a reading its item has learned', () => {
+        document.body.innerHTML = '<p>We learn.</p>';
+        const c = ctx({ words: { learn: { native: '学ぶ' } } });
+        renderNode(document.querySelector('p').firstChild, [{ start: 3, end: 8, word: { key: 'learn', surface: 'learn' } }], c);
+        const word = document.querySelector('.language-lens-word');
+        redrawWords(new Set(['learn']), { learn: { ...c.items.learn, ruby: 'まなぶ' } }, c.settings);
+        expect(word.querySelector(':scope > ruby').textContent).toBe('学まな');
     });
 });
 

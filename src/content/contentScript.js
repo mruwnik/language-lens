@@ -4,7 +4,7 @@ import { buildMatcher } from '../lib/textProcessing.js';
 import { loadVocab, onVocabChanged, recordEvents, eligibleKeys, flushEvents, isBlocked, markWrongHere, learnReading, recordReview, takeReviewSlot } from '../lib/vocab.js';
 import { speakWord } from '../lib/wordDisplay.js';
 import { shouldProcessDomain } from '../lib/settings.js';
-import { textHolders, takeText, hasText, releaseText, renderNode, restoreOriginals, resetProcessed, endHover, wordContext } from './dom.js';
+import { textHolders, takeText, hasText, releaseText, renderNode, restoreOriginals, resetProcessed, endHover, wordContext, redrawWords } from './dom.js';
 import { planRuns, piecesFor } from './pipeline.js';
 import { createSeenTracker } from './seen.js';
 import { createActiveTimer, pickReviewWords, showReviewCard, MIN_WORDS } from './reviewCard.js';
@@ -208,6 +208,29 @@ const request = items => {
     });
 };
 
+/** Items whose furigana alone changed, or null when anything else did (matching, words, settings). */
+const furiganaChanges = (from, to) => {
+    if (from.lang !== to.lang || JSON.stringify(from.settings) !== JSON.stringify(to.settings)) return null;
+    const ids = Object.keys(to.items);
+    if (ids.length !== Object.keys(from.items).length || ids.some(id => !Object.hasOwn(from.items, id))) return null;
+    const changed = new Set();
+    for (const id of ids) {
+        const [a, b] = [from.items[id], to.items[id]];
+        if (a.native !== b.native || a.gloss !== b.gloss || JSON.stringify(a.keys) !== JSON.stringify(b.keys)) return null;
+        if (a.useKanji !== b.useKanji || a.ruby !== b.ruby) changed.add(id);
+    }
+    return changed;
+};
+
+// A word's furigana going is the common change (stability passing 21 days, in every tab):
+// redrawing its words keeps the page, its hovers and its rewrites.
+const onVocab = newVocab => {
+    const changed = furiganaChanges(vocab, newVocab);
+    if (!changed) return reprocessAll(newVocab);
+    vocab = newVocab;
+    redrawWords(changed, vocab.items, vocab.settings);
+};
+
 const reprocessAll = newVocab => {
     vocab = newVocab;
     const eligible = eligibleKeys(vocab);
@@ -251,7 +274,7 @@ const initialize = async () => {
         await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve));
     }
     reprocessAll(await loadVocab());
-    onVocabChanged(reprocessAll);
+    onVocabChanged(onVocab);
     createActiveTimer({ onThreshold: () => offerReview().catch(err => console.error('Review card failed:', err)) });
     window.addEventListener('pagehide', () => {
         endHover();

@@ -241,16 +241,40 @@ const tooltip = (original, entry, shown, id, sentence, ctx) => {
  * `id` is the item shown; `form` is the LLM's inflected {native, reading}, and display rules
  * still come from the item. `sentence`: {text, fromLlm, revert()}, the English it sits in.
  */
+// word element -> the form it shows, to redraw it when its item's furigana change.
+const forms = new WeakMap();
+
+const displayPart = (span, entry, settings) => {
+    const form = forms.get(span);
+    const reading = form.fromEntry ? entry.ruby : form.reading;
+    const ruby = reading && reading !== form.native ? reading : undefined;
+    return displayElement(getDisplayParts({ ...entry, native: form.native, ruby }, settings));
+};
+
+/**
+ * Redraws the words of `ids` from `items`, keeping their elements: their hover, seen tracking
+ * and review context stay. For furigana changes only; anything else needs a re-render.
+ */
+export const redrawWords = (ids, items, settings) => {
+    document.querySelectorAll('.language-lens-word').forEach(span => {
+        const id = span.dataset.item;
+        if (!ids.has(id) || !Object.hasOwn(items, id) || !forms.has(span)) return;
+        const tip = span.querySelector(':scope > .language-lens-tooltip');
+        while (span.firstChild !== tip) span.firstChild.remove();
+        span.insertBefore(displayPart(span, items[id], settings), tip);
+    });
+};
+
 const wordElement = (id, original, form, sentence, ctx) => {
     const entry = ctx.items[id];
     // The segment's own reading, also when the entry has none (whether it shows is the entry's
     // furigana rule). Only a dictionary form's reading is the entry's, so only it is learned.
     const reading = form.reading && form.reading !== form.native ? form.reading : undefined;
     if (reading && !entry.ruby && form.native === entry.native && ![...reading].some(isKanji)) ctx.onReading(id, reading);
-    const shown = { ...entry, native: form.native, ruby: reading };
     const span = el('span', 'language-lens-word');
     span.dataset.item = id;
-    span.appendChild(displayElement(getDisplayParts(shown, ctx.settings)));
+    forms.set(span, form);
+    span.appendChild(displayPart(span, entry, ctx.settings));
     span.appendChild(tooltip(original, entry, { native: form.native, ruby: reading, note: form.note }, id, sentence, ctx));
     span.addEventListener('mouseenter', () => {
         endHover();
@@ -317,7 +341,7 @@ const fallbackElement = (piece, text, ctx) => {
         revert: () => span.replaceWith(document.createTextNode(surface)),
         offsetOf: () => piece.start,
     };
-    const span = wordElement(id, surface, { native: entry.native, reading: entry.ruby }, sentence, ctx);
+    const span = wordElement(id, surface, { native: entry.native, reading: entry.ruby, fromEntry: true }, sentence, ctx);
     return span;
 };
 

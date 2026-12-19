@@ -140,6 +140,17 @@ test('a sentence through links and emphasis goes out whole and comes back with i
     expect(requestedTexts()).toContain('Cats eat too.');
 });
 
+test('a change to furigana only redraws that item\'s words in place', async () => {
+    document.body.innerHTML = '<p>I eat. Cats eat too.</p>';
+    await start();
+    const before = [...document.querySelectorAll('.language-lens-word')];
+    const asked = requests().length;
+    await changeVocab({ eat: { native: '食べる', ruby: 'たべる', useKanji: false } });
+    expect([...document.querySelectorAll('.language-lens-word')]).toEqual(before);
+    before.forEach(w => expect(w.isConnected).toBe(true));
+    expect(requests()).toHaveLength(asked);
+});
+
 test('wrong here shows the sentence in English, records it, and that word is never offered for it again', async () => {
     document.body.innerHTML = '<p>I eat fish.</p>';
     await start();
