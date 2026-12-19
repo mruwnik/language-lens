@@ -7,9 +7,12 @@ import { isoLocal } from '../lib/fsrs.js';
 import { readLang, applySync, uuid, isRefused } from './vocabStore.js';
 import { defaultDictionaries } from '../lib/defaultDictionaries.js';
 import { isSecureUrl, sameOrigin } from '../lib/urls.js';
+import { getSecret, setSecret, removeSecret } from '../lib/secrets.js';
 
 export const SETTINGS_KEY = 'syncSettings';
 export const AUTH_KEY = 'syncAuth';
+// The origin logged in to, for the popup: the login itself is secret.
+export const ACCOUNT_KEY = 'syncAccount';
 export const STATUS_KEY = 'syncStatus';
 const DEVICE_KEY = 'syncDevice';
 export const ALARM = 'lens-sync';
@@ -41,7 +44,17 @@ const device = async () => {
 
 // ---- auth ----
 
-const loadAuth = async () => (await browser.storage.local.get([AUTH_KEY]))[AUTH_KEY] ?? null;
+const loadAuth = async () => (await getSecret(AUTH_KEY)) ?? null;
+
+const saveAuth = async auth => {
+    await setSecret(AUTH_KEY, auth);
+    await browser.storage.local.set({ [ACCOUNT_KEY]: new URL(auth.baseUrl).origin });
+};
+
+const dropAuth = async () => {
+    await removeSecret(AUTH_KEY);
+    await browser.storage.local.remove(ACCOUNT_KEY);
+};
 
 let refreshing = null;
 /** One refresh at a time: a rotated refresh token can only be used once. */
@@ -53,11 +66,11 @@ const refreshAuth = stale => {
         if (!current) throw new LoginRequired('Logged out');
         try {
             const fresh = await refresh(current);
-            await browser.storage.local.set({ [AUTH_KEY]: fresh });
+            await saveAuth(fresh);
             return fresh;
         } catch (err) {
             if (!needsLogin(err)) throw err;
-            await browser.storage.local.remove(AUTH_KEY);
+            await dropAuth();
             throw new LoginRequired('Log in again');
         }
     })().finally(() => {
@@ -73,7 +86,7 @@ const post = async (url, body) => {
     let auth = await loadAuth();
     if (!auth) throw new LoginRequired('Not logged in');
     if (!sameOrigin(url, auth.baseUrl)) {
-        await browser.storage.local.remove(AUTH_KEY);
+        await dropAuth();
         throw new LoginRequired(`Log in to ${new URL(url).origin}`);
     }
     if (!isSecureUrl(url)) throw new LoginRequired(NEEDS_HTTPS);
@@ -104,11 +117,11 @@ export const login = async server => {
         extRedirect: browser.identity.getRedirectURL(),
         launch: url => browser.identity.launchWebAuthFlow({ url, interactive: true }),
     });
-    await browser.storage.local.set({ [AUTH_KEY]: auth });
+    await saveAuth(auth);
     return auth;
 };
 
-export const logout = () => browser.storage.local.remove(AUTH_KEY);
+export const logout = dropAuth;
 
 // ---- sync ----
 

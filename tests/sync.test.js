@@ -104,6 +104,8 @@ beforeEach(() => {
 });
 
 const store = () => require('../src/background/vocabStore.js');
+// The login lives in IndexedDB; the one in storage.local above is moved there on first read.
+const auth = () => require('../src/lib/secrets.js').getSecret('syncAuth');
 const items = () => Object.fromEntries(Object.entries(storage.ja.items).map(([id, i]) => [id, { ...i, ...storage[`state:ja:${id}`] }]));
 const queued = () => Object.keys(storage).filter(k => k.startsWith('outbox:ja:')).sort().flatMap(k => storage[k]);
 
@@ -245,6 +247,7 @@ test('ambiguous fronts go to the candidate with the same reading', async () => {
 
 test('automatic syncs are throttled; queued events start one early', async () => {
     expect(await sync.autoSync()).toMatchObject({ state: 'ok' });
+    const status = storage.syncStatus;
     expect(await sync.autoSync()).toEqual({ state: 'skipped' });
     storage.syncLastAttempt = 0;
     sync.onRecorded('ja', sync.EARLY_SYNC_EVENTS - 1);
@@ -253,6 +256,8 @@ test('automatic syncs are throttled; queued events start one early', async () =>
     sync.onRecorded('ja', sync.EARLY_SYNC_EVENTS);
     await tick(); await tick();
     expect(storage.syncLastAttempt).toBeGreaterThan(0);
+    // Lets the sync that started finish, so it doesn't run on into the next test.
+    while (storage.syncStatus === status) await tick();
 });
 
 describe('auth', () => {
@@ -266,14 +271,17 @@ describe('auth', () => {
         server.token = 'stale-on-purpose';
         await Promise.all([sync.syncLang('ja'), sync.syncLang('es')]);
         expect(server.refreshes).toBe(1);
-        expect(storage.syncAuth).toMatchObject({ access_token: 'A2', refresh_token: 'R2' });
+        expect(await auth()).toMatchObject({ access_token: 'A2', refresh_token: 'R2' });
+        expect(storage).not.toHaveProperty('syncAuth');
+        expect(storage.syncAccount).toBe(SERVER);
     });
 
     test('a dead refresh token logs out and asks for a login', async () => {
         server.token = 'other';
         server.refreshToken = 'rotated-elsewhere';
         expect(await sync.syncAll()).toMatchObject({ state: 'login' });
-        expect(storage).not.toHaveProperty('syncAuth');
+        expect(await auth()).toBeUndefined();
+        expect(storage).not.toHaveProperty('syncAccount');
         expect(storage.syncStatus).toMatchObject({ state: 'login' });
     });
 
@@ -282,7 +290,7 @@ describe('auth', () => {
         await store().recordEvents('ja', [{ item: '猫', event: 'good', ts: '2026-12-19T12:00:00+09:00' }]);
         server.offline = true;
         expect(await sync.syncAll()).toMatchObject({ state: 'error' });
-        expect(storage.syncAuth).toBeDefined();
+        expect(await auth()).toBeDefined();
         expect(queued()).toHaveLength(1);
         console.error.mockRestore();
     });
@@ -291,7 +299,7 @@ describe('auth', () => {
         storage.syncSettings.server = 'https://other.example';
         expect(await sync.syncAll()).toMatchObject({ state: 'login', message: expect.stringMatching(/other\.example/) });
         expect(fetch).not.toHaveBeenCalled();
-        expect(storage).not.toHaveProperty('syncAuth');
+        expect(await auth()).toBeUndefined();
     });
 
     test('no plain http off this machine, for sync or login', async () => {

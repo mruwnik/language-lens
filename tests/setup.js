@@ -1,8 +1,12 @@
 import { jest } from '@jest/globals';
+import { IDBFactory } from 'fake-indexeddb';
 const { TextEncoder, TextDecoder } = require('util');
 
 global.TextEncoder = TextEncoder;
 global.TextDecoder = TextDecoder;
+// jsdom hides Node's; fake-indexeddb needs it.
+const v8 = require('v8');
+global.structuredClone ??= value => v8.deserialize(v8.serialize(value));
 
 // Mock browser API
 global.browser = {
@@ -55,6 +59,8 @@ global.confirm = jest.fn();
 
 // Reset mocks between tests
 beforeEach(() => {
+    // The extension's own IndexedDB (secrets.js), empty for each test.
+    global.indexedDB = new IDBFactory();
     jest.clearAllMocks();
     localStorageMock.clear();
     document.body.innerHTML = '';

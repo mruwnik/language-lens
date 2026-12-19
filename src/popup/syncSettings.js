@@ -5,7 +5,7 @@ import { isSecureUrl } from "../lib/urls.js";
 
 const SETTINGS_KEY = "syncSettings";
 const STATUS_KEY = "syncStatus";
-const AUTH_KEY = "syncAuth";
+const ACCOUNT_KEY = "syncAccount";
 
 const loadSettings = async () => ({
   enabled: false, server: "", decks: {},
@@ -157,13 +157,13 @@ export async function initSyncSettings() {
   server.value = settings.server;
   fields.hidden = !settings.enabled;
 
-  const { [STATUS_KEY]: status, [AUTH_KEY]: auth } = await browser.storage.local.get([STATUS_KEY, AUTH_KEY]);
-  signedIn = Boolean(auth);
+  const { [STATUS_KEY]: status, [ACCOUNT_KEY]: account } = await browser.storage.local.get([STATUS_KEY, ACCOUNT_KEY]);
+  signedIn = Boolean(account);
   stored = status;
   render();
   browser.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local" || !(changes[STATUS_KEY] || changes[AUTH_KEY])) return;
-    if (changes[AUTH_KEY]) signedIn = Boolean(changes[AUTH_KEY].newValue);
+    if (area !== "local" || !(changes[STATUS_KEY] || changes[ACCOUNT_KEY])) return;
+    if (changes[ACCOUNT_KEY]) signedIn = Boolean(changes[ACCOUNT_KEY].newValue);
     if (changes[STATUS_KEY]) [stored, note] = [changes[STATUS_KEY].newValue, null];
     render();
   });

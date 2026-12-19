@@ -124,7 +124,7 @@ test('no login without a valid URL or the permission', async () => {
 
 test('status shows login state, last sync time and last error, following storage changes', async () => {
     const at = '2026-12-19T10:00:00.000Z';
-    storage = { syncAuth: { token: 't' }, syncStatus: { state: 'ok', message: 'Synced ja', at } };
+    storage = { syncAccount: 'https://pi.example', syncStatus: { state: 'ok', message: 'Synced ja', at } };
     await initSyncSettings();
     const row = name => $('syncStatus').querySelector(`[data-row="${name}"]`)?.textContent ?? '';
     expect(row('account')).toMatch(/Logged in/);
@@ -132,7 +132,7 @@ test('status shows login state, last sync time and last error, following storage
     expect(row('error')).toBe('');
 
     const [listener] = browser.storage.onChanged.addListener.mock.calls[0];
-    listener({ syncAuth: { newValue: undefined }, syncStatus: { newValue: { state: 'login', message: 'Log in again', at } } }, 'local');
+    listener({ syncAccount: { newValue: undefined }, syncStatus: { newValue: { state: 'login', message: 'Log in again', at } } }, 'local');
     expect(row('account')).toMatch(/Not logged in/);
     expect(row('error')).toMatch(/Log in again/);
     expect(row('synced')).toBe('');
