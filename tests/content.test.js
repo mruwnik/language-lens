@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals';
-import { textHolders, takeText, releaseText, renderNode, restoreOriginals, resetProcessed, endHover } from '../src/content/dom.js';
+import { textHolders, takeText, releaseText, renderNode, restoreOriginals, resetProcessed, endHover, wordContext } from '../src/content/dom.js';
 import { planNodes, piecesFor } from '../src/content/pipeline.js';
 import { createSeenTracker } from '../src/content/seen.js';
 import { buildMatcher } from '../src/lib/textProcessing.js';
@@ -114,6 +114,31 @@ describe('local fallback', () => {
         expect(word.querySelector(':scope > ruby').textContent).toBe('食た');
         expect(visibleText(word)).toBe('食べる');
         expect(word.querySelector('.language-lens-tooltip-original').textContent).toBe('eat');
+    });
+});
+
+describe('review card context', () => {
+    test('a word\'s sentence is the whole sentence of its block, across inline markup and other words', () => {
+        document.body.innerHTML = '<p>Cats <i>sleep</i>. Now you can eat in weeks what <b>took</b> years, if you eat. Next.</p>';
+        const holders = textHolders(document.body).flatMap(takeText);
+        const middle = holders.find(n => n.data.includes('you can eat'));
+        const at = middle.data.indexOf('you');
+        renderNode(middle, [
+            { start: 0, end: middle.data.length, segments: [{ t: '. Now ' }, { w: 'you', item: 'you', native: 'あなた' }, { t: middle.data.slice(at + 3) }], candidates: [{ key: 'you', surface: 'you' }] },
+        ], ctx());
+        const tail = [...document.querySelector('p').childNodes].find(n => n.nodeType === 3 && n.data.includes('if you eat'));
+        renderNode(tail, [{ start: tail.data.indexOf('eat'), end: tail.data.indexOf('eat') + 3, word: { key: 'eat', surface: 'eat' } }], ctx());
+        const [you, eat] = document.querySelectorAll('.language-lens-word');
+        expect(wordContext(you)).toMatchObject({ sentence: 'Now you can eat in weeks what took years, if you eat.', surface: 'you', at: 4 });
+        expect(wordContext(eat)).toMatchObject({ sentence: 'Now you can eat in weeks what took years, if you eat.', surface: 'eat', at: 49 });
+    });
+
+    test('a dictionary-form reading from the rewrite comes along', () => {
+        document.body.innerHTML = '<p>We learn.</p>';
+        renderNode(document.querySelector('p').firstChild, [
+            { start: 0, end: 9, segments: [{ t: 'We ' }, { w: 'learn', item: 'learn', native: '学ぶ', reading: 'まなぶ' }, { t: '.' }], candidates: [{ key: 'learn', surface: 'learn' }] },
+        ], ctx({ words: { learn: { native: '学ぶ' } } }));
+        expect(wordContext(document.querySelector('.language-lens-word'))).toMatchObject({ sentence: 'We learn.', reading: 'まなぶ' });
     });
 });
 

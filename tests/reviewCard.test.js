@@ -139,6 +139,34 @@ describe('the card', () => {
         expect(q('.grades').hidden).toBe(false);
     });
 
+    test('show always gives the reading, from the item or else from the page', () => {
+        card.close();
+        card = showReviewCard([
+            { key: 'cat', word: { native: '猫', ruby: 'ねこ', useKanji: true }, sentence: 'The cat sat.' },
+            { key: 'learn', word: { native: '学ぶ' }, reading: 'まなぶ', sentence: 'We learn.' },
+            { key: 'kana', word: { native: 'もう' }, sentence: 'Once more.' },
+        ], { onAnswer: () => {} });
+        const ruby = () => [...q('.word').querySelectorAll('ruby')].map(r => `${r.firstChild.textContent}/${r.querySelector('rt').textContent}`);
+        card.root.querySelector('.card').dispatchEvent(new Event('pointerenter'));
+        expect(ruby()).toEqual([]);
+        press(' ');
+        expect(ruby()).toEqual(['猫/ねこ']);
+        press('2');
+        expect(q('.word').textContent).toBe('学ぶ');
+        press(' ');
+        expect(ruby()).toEqual(['学/まな']);
+        press('2');
+        press(' ');
+        expect(q('.word').textContent).toBe('もう');
+    });
+
+    test('the highlight is the occurrence the word stood for', () => {
+        card.close();
+        card = showReviewCard([{ key: 'eat', word: { native: '食べる' }, sentence: 'You eat, I eat.', surface: 'eat', at: 11 }], { onAnswer: () => {} });
+        q('.show').click();
+        expect(q('.sentence').innerHTML).toBe('You eat, I <mark>eat</mark>.');
+    });
+
     test('keys do nothing until the reader engages with the card, so space still scrolls', () => {
         const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
         document.dispatchEvent(space);

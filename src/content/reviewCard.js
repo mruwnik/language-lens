@@ -82,6 +82,8 @@ const STYLES = `
     transition: opacity ${FADE_MS}ms;
 }
 .card.fading { opacity: 0; }
+.card { user-select: none; -webkit-user-select: none; }
+.sentence { user-select: text; -webkit-user-select: text; }
 .head { display: flex; align-items: center; gap: 8px; color: #666; font-size: 12px; }
 .title { flex: 1; }
 .close { all: unset; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px; color: #888; }
@@ -122,17 +124,18 @@ const button = (className, label, key) => {
 };
 
 /** The sentence as text, with the replaced English word marked. */
-const sentenceNode = ({ sentence, surface, key, word }) => {
+const sentenceNode = ({ sentence, surface, key, word, at }) => {
     const node = make('div', 'sentence');
     const lower = sentence.toLowerCase();
-    const needle = [surface, key, ...(word.keys ?? [])].filter(Boolean)
+    const placed = surface && sentence.slice(at, at + surface.length).toLowerCase() === surface.toLowerCase();
+    const needle = placed ? surface : [surface, key, ...(word.keys ?? [])].filter(Boolean)
         .find(candidate => lower.includes(candidate.toLowerCase()));
     if (!needle) {
         node.textContent = sentence;
         return node;
     }
-    const at = lower.indexOf(needle.toLowerCase());
-    node.append(sentence.slice(0, at), make('mark', null, sentence.slice(at, at + needle.length)), sentence.slice(at + needle.length));
+    const from = placed ? at : lower.indexOf(needle.toLowerCase());
+    node.append(sentence.slice(0, from), make('mark', null, sentence.slice(from, from + needle.length)), sentence.slice(from + needle.length));
     return node;
 };
 
@@ -202,9 +205,13 @@ export const showReviewCard = (items, { settings = {}, onAnswer, onClose }) => {
         onClose?.();
     };
 
+    // Revealed, the reading always shows, whatever the furigana rule hid on the front.
     const reveal = () => {
         if (finished || revealed) return;
         revealed = true;
+        const { word: item, reading: fromPage } = items[index];
+        const reading = item.ruby || fromPage;
+        word.replaceChildren(displayElement(reading ? { base: item.native, reading } : { text: item.native }));
         answer.hidden = false;
         grades.hidden = false;
         showRow.hidden = true;

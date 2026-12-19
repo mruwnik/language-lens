@@ -101,9 +101,42 @@ const speakerIcon = () => {
     return svg;
 };
 
-// word element -> {sentence, surface}: the English it stands in.
+// word element -> {sentence, surface, offset, reading?}: the English it stands in, and where
+// in its container's original text.
 const contexts = new WeakMap();
-export const wordContext = el => contexts.get(el);
+const BLOCK = 'p, li, dd, dt, td, th, blockquote, figcaption, h1, h2, h3, h4, h5, h6, pre, div, article, section, body';
+const squash = text => text.replace(/\s+/g, ' ');
+
+/**
+ * The English sentence a word element stands in, rebuilt from its whole block: a text node
+ * is often only part of a sentence, cut by inline markup. `at` is the word's place in it.
+ */
+export const wordContext = el => {
+    const known = contexts.get(el);
+    if (!known) return undefined;
+    const container = el.closest(`.${CONTAINER}`);
+    const block = container?.parentElement?.closest(BLOCK);
+    const { offset, sentence: fallback, ...rest } = known;
+    if (!block) return { ...rest, sentence: fallback };
+    let text = '';
+    let at = null;
+    const walk = node => {
+        if (node === container) {
+            const original = originals.get(node);
+            at = text.length + squash(original.slice(0, offset)).length;
+            text += squash(original);
+        } else if (node.nodeType === Node.TEXT_NODE) {
+            text += squash(node.data);
+        } else if (node.nodeType === Node.ELEMENT_NODE && !node.matches('rt, script, style')) {
+            if (originals.has(node)) text += squash(originals.get(node));
+            else node.childNodes.forEach(walk);
+        }
+    };
+    walk(block);
+    const around = splitSentences(text).find(s => s.start <= at && at < s.end);
+    if (!around) return { ...rest, sentence: fallback };
+    return { ...rest, sentence: around.text, at: at - around.start };
+};
 
 // Reading the tooltip takes this long; a brush past with the mouse isn't asking.
 export const ASK_HOVER_MS = 400;
@@ -185,7 +218,12 @@ const wordElement = (id, original, form, sentence, ctx) => {
     span.addEventListener('mouseleave', () => {
         if (hovering?.el === span) endHover();
     });
-    contexts.set(span, { sentence: sentence.text, surface: original });
+    contexts.set(span, {
+        sentence: sentence.text,
+        surface: original,
+        offset: sentence.offsetOf(original),
+        ...(reading && form.native === entry.native ? { reading } : {}),
+    });
     ctx.onWord(span, id);
     return span;
 };
@@ -197,6 +235,7 @@ const sentenceElement = (piece, english, ctx) => {
         text: english,
         fromLlm: true,
         revert: () => wrapper.replaceWith(document.createTextNode(english)),
+        offsetOf: surface => piece.start + Math.max(0, english.toLowerCase().indexOf(surface.toLowerCase())),
     };
     const unused = [...piece.candidates];
     piece.segments.forEach(seg => {
@@ -226,6 +265,7 @@ const fallbackElement = (piece, text, ctx) => {
         text: around?.text ?? surface,
         fromLlm: false,
         revert: () => span.replaceWith(document.createTextNode(surface)),
+        offsetOf: () => piece.start,
     };
     const span = wordElement(id, surface, { native: entry.native, reading: entry.ruby }, sentence, ctx);
     return span;
