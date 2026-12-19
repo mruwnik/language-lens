@@ -1,295 +1,138 @@
 import { TOOLTIP_STYLES } from './styles.js';
-import { throttle, isVisible } from '../lib/utils.js';
-import { containsAnyWord } from '../lib/textProcessing.js';
-import { replaceNode, collectTextNodes, processedNodes, processTextNodes } from './dom.js';
-import { TranslationState, MIN_KANJI_VIEW_COUNT } from './state.js';
+import { debounce } from '../lib/utils.js';
+import { buildMatcher } from '../lib/textProcessing.js';
+import { loadVocab, onVocabChanged, recordEvents } from '../lib/vocab.js';
+import { speakWord } from '../lib/wordDisplay.js';
 import { shouldProcessDomain } from '../lib/settings.js';
+import { collectTextNodes, renderNode, restoreOriginals, resetProcessed } from './dom.js';
+import { planNodes, piecesFor } from './pipeline.js';
+import { createSeenTracker } from './seen.js';
 
+const BLOCKS = 'p, div, article, section, main, header, footer, li, td, h1, h2, h3, h4, h5, h6';
 
-const shouldSkip = async () => {
-    const domain = window.location.hostname;
-    const path = window.location.pathname.slice(1); // Remove leading slash
-    const url = path ? `${domain}/${path}` : domain;
-    const shouldProcess = await shouldProcessDomain(url)
-    if (!shouldProcess) {
-        console.log('skipping', url);
+let vocab = { lang: 'ja', words: {}, settings: {} };
+let matcher = () => [];
+// Bumped on vocabulary changes so in-flight requests don't render stale results.
+let generation = 0;
+
+const seen = createSeenTracker(el => recordEvents(vocab.lang, [{ key: el.dataset.key, event: 'shown' }]));
+
+const renderContext = () => ({
+    words: vocab.words,
+    settings: vocab.settings,
+    onWord: el => seen.watch(el),
+    onHover: key => recordEvents(vocab.lang, [{ key, event: 'hovered' }]),
+    onSpeak: (key, text) => {
+        speakWord(text, vocab.lang);
+        recordEvents(vocab.lang, [{ key, event: 'spoken' }]);
+    },
+});
+
+/** Streams rewrites from the background; resolves when done or when the port dies. */
+const requestRewrites = (sentences, onPartial) => new Promise(resolve => {
+    let port;
+    try {
+        port = browser.runtime.connect();
+    } catch (err) {
+        console.error('Could not reach background:', err);
+        resolve();
+        return;
     }
-    return !shouldProcess;
-}
-
-// Add styles to document
-const addStyles = () => {
-    const style = document.createElement('style');
-    style.textContent = TOOLTIP_STYLES;
-    document.head.appendChild(style);
-};
-
-const translateAndReplace = async (state, sentences, translations) => {
-    if (!translations) return;
-
-    // Group sentences by node, handling multiple nodes per sentence
-    const nodeMap = new Map();
-    sentences.forEach(s => {
-        s.nodes.filter(node => (node?.parentNode && translations[s.id] && node.textContent !== translations[s.id])).forEach(node => {
-            nodeMap.set(node, node.textContent.replace(s.text, translations[s.id]));
-        });
+    port.onDisconnect.addListener(() => resolve());
+    port.onMessage.addListener(message => {
+        if (message.type === 'PARTIAL_RESULT') onPartial(message.rewrites);
+        if (message.type === 'TRANSLATION_COMPLETE') {
+            port.disconnect();
+            resolve();
+        }
     });
-
-    // Replace text in each node
-    nodeMap.entries().forEach(([node, nodeTranslations]) => {
-        replaceNode(state, node, nodeTranslations, state.knownWords);
+    const keys = new Set(sentences.flatMap(s => s.candidates.map(c => c.key)));
+    port.postMessage({
+        type: 'REWRITE',
+        payload: {
+            sentences,
+            vocab: Object.fromEntries([...keys].map(k => [k, { native: vocab.words[k].native, ruby: vocab.words[k].ruby }])),
+            lang: vocab.lang,
+            grammarLevel: vocab.settings.grammarLevel ?? 0,
+        },
     });
+});
 
-    sentences.filter(s => translations[s.id]).forEach(s => {
-        // Find English words that were translated in this text
-        [...state.knownWords.entries()]
-            .filter(([en, word]) => word.native && containsAnyWord(s.text, [en]))
-            .forEach(([en, word]) => {
-                state.updateWordView(word, en);
-            });
-    });
-    // Save updated word counts to storage
-    await state.saveToStorage();
-};
-
-// Main processing
-const processNode = async (state, node) => {
-    const textNodes = collectTextNodes(state, node);
-    if (textNodes.length === 0) return;
-    
-    const sentences = processTextNodes(textNodes);
+const processRoot = async root => {
+    const gen = generation;
+    const { jobs, sentences } = planNodes(collectTextNodes(root), matcher);
     if (!sentences.length) return;
 
-    const translations = await translateText(sentences, state.knownWords);
-    await translateAndReplace(state, sentences, translations);
-};
-
-// Intersection Observer setup
-const setupIntersectionObserver = (state) => {
-    const observerCallback = (entries, observer) => {
-        entries.forEach(entry => {
-            if (entry.isIntersecting) {
-                processNode(state, entry.target);
-                // Stop observing this element after processing
-                observer.unobserve(entry.target);
-            }
+    const rewrites = {};
+    const waiting = new Set(jobs);
+    // A node is rendered once, when all its sentences are answered, so offsets stay valid.
+    const renderReady = force => {
+        if (gen !== generation) return;
+        const ctx = renderContext();
+        [...waiting].forEach(job => {
+            if (!force && !job.parts.every(p => p.id in rewrites)) return;
+            waiting.delete(job);
+            if (job.node.nodeValue !== job.text || !job.node.parentNode) return;
+            renderNode(job.node, piecesFor(job, rewrites), ctx);
         });
     };
 
-    const observer = new IntersectionObserver(observerCallback, {
-        rootMargin: '100px', // Start loading slightly before elements come into view
-        threshold: 0.1
+    await requestRewrites(sentences, partial => {
+        Object.assign(rewrites, partial);
+        renderReady(false);
     });
-
-    // Observe major block elements that might contain text
-    document.querySelectorAll('p, div, article, section, main, header, footer').forEach(el => {
-        observer.observe(el);
-    });
-
-    return observer;
+    renderReady(true);
 };
 
-// Initialize and run
-const state = new TranslationState();
+const reprocessAll = async newVocab => {
+    generation++;
+    vocab = newVocab;
+    matcher = buildMatcher(Object.keys(vocab.words));
+    restoreOriginals(document.body);
+    resetProcessed();
+    await processRoot(document.body);
+};
 
-const checkAndRequestNewWords = async (state) => {
-    // Count how many words were shown and check their view counts
-    const shownWords = [...state.seenWordsThisPage];
-    if (shownWords.length < 10) return;
-
-    // Check if any word has fewer than 35 views
-    const hasLowViewCount = [...state.knownWords.entries()].some(([en, word]) => 
-        state.seenWordsThisPage.has(en) && word.viewCount < MIN_KANJI_VIEW_COUNT
-    );
-    
-    if (!hasLowViewCount) {
-        try {
-            // Request 10 new words based on current known words
-            const response = await browser.runtime.sendMessage({
-                type: "REQUEST_NEW_WORDS",
-                payload: {
-                    language: state.currentLang,
-                    currentWords: [...state.knownWords.entries()].map(([en, data]) => ({
-                        en,
-                        native: data.native,
-                        ruby: data.ruby,
-                        useKanji: data.useKanji,
-                        viewCount: data.viewCount
-                    }))
-                }
-            });
-
-            if (response?.newWords) {
-                // Add new words to the dictionary
-                const { [state.currentLang]: langData } = await browser.storage.local.get(state.currentLang);
-                const updatedData = {
-                    ...langData,
-                    words: {
-                        ...langData.words,
-                        ...response.newWords
-                    }
-                };
-                await browser.storage.local.set({ [state.currentLang]: updatedData });
-                
-                // Update in-memory state
-                Object.entries(response.newWords).forEach(([en, word]) => {
-                    state.knownWords.set(en.toLowerCase(), word);
-                });
-            }
-        } catch (err) {
-            console.error("Failed to request new words:", err);
-        }
-    }
+const shouldSkip = async () => {
+    const path = window.location.pathname.slice(1);
+    const url = path ? `${window.location.hostname}/${path}` : window.location.hostname;
+    return !(await shouldProcessDomain(url));
 };
 
 const initialize = async () => {
-    try {
-        if (await shouldSkip()) {
-            return;
-        }
+    if (await shouldSkip()) return;
 
-        addStyles();
-        await state.loadFromStorage();
-        // Wait for document to be ready
-        if (document.readyState === 'loading') {
-            await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve));
-        }
-        // Initial processing of visible content
-        await processNode(state, document.body);
-        // Set up intersection observer for dynamic loading
-        const observer = setupIntersectionObserver(state);
+    const style = document.createElement('style');
+    style.textContent = TOOLTIP_STYLES;
+    document.head.appendChild(style);
 
-        // Handle dynamic content changes
-        const mutationObserver = new MutationObserver(
-            throttle((mutations) => {
-                mutations.forEach(mutation => {
-                    mutation.addedNodes.forEach(node => {
-                        if (node.nodeType === Node.ELEMENT_NODE) {
-                            observer.observe(node);
-                            if (isVisible(node)) {
-                                processNode(state, node);
-                            }
-                        }
-                    });
-                });
-            }, 1000)
-        );
-
-        // Check if we should request new words
-        await checkAndRequestNewWords(state);
-
-        mutationObserver.observe(document.body, {
-            childList: true,
-            subtree: true
-        });
-
-        // Clean up function
-        const cleanup = () => {
-            observer.disconnect();
-            mutationObserver.disconnect();
-            processedNodes.clear();
-        };
-
-        // Clean up on page unload
-        window.addEventListener('unload', cleanup);
-
-    } catch (err) {
-        console.error('Initialization failed:', err);
+    if (document.readyState === 'loading') {
+        await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve));
     }
+    await reprocessAll(await loadVocab());
+    onVocabChanged(reprocessAll);
+
+    // Content further down is picked up as its blocks approach the viewport.
+    const blocks = new IntersectionObserver(entries => entries.forEach(entry => {
+        if (!entry.isIntersecting) return;
+        blocks.unobserve(entry.target);
+        processRoot(entry.target);
+    }), { rootMargin: '100px' });
+    document.querySelectorAll(BLOCKS).forEach(el => blocks.observe(el));
+
+    const added = new Set();
+    const processAdded = debounce(() => {
+        const roots = [...added].filter(n => n.isConnected);
+        added.clear();
+        roots.forEach(root => {
+            if (root.nodeType === Node.ELEMENT_NODE) blocks.observe(root);
+            processRoot(root);
+        });
+    }, 500);
+    new MutationObserver(mutations => {
+        mutations.forEach(m => m.addedNodes.forEach(node => added.add(node)));
+        if (added.size) processAdded();
+    }).observe(document.body, { childList: true, subtree: true });
 };
 
-// Listen for storage changes
-browser.storage.onChanged.addListener(async (changes, area) => {
-    if (area !== 'local' || await shouldSkip()) return;
-
-    try {
-        let needsReprocess = false;
-        
-        if (changes.lastLanguage) {
-            state.currentLang = changes.lastLanguage.newValue ?? 'ja';
-            needsReprocess = true;
-        }
-        
-        if (changes[state.currentLang]) {
-            const data = changes[state.currentLang].newValue ?? { words: {}, settings: {} };
-            state.knownWords = new Map(
-                Object.entries(data.words ?? {})
-                    .map(([key, val]) => [key.toLowerCase(), val])
-                    .filter(([_, val]) => val && typeof val === 'object')
-            );
-            needsReprocess = true;
-        }
-
-        // Only clear cache and reprocess if dictionary or language changed
-        if (needsReprocess) {
-            processedNodes.clear(); // Clear the cache when words change
-            await processNode(state, document.body);
-        }
-    } catch (err) {
-        console.error('Failed to handle storage changes:', err);
-    }
-});
-
-async function translateText(sentences, knownWords) {
-    if (!Object.keys(sentences).length || !knownWords?.size) return {};
-
-    // Convert Map to array of serializable word objects
-    const wordArray = [...knownWords.entries()].map(([en, data]) => ({
-        en,
-        native: data.native,
-        ruby: data.ruby,
-        useKanji: data.useKanji
-    }));
-
-    // Only translate sentences containing known words
-    const englishWords = wordArray.map(w => w.en);
-    const relevantSentences = Object.fromEntries(
-        sentences.filter(s => containsAnyWord(s.text, englishWords))
-                 .map(({ id, text }) => [id, text])
-    );
-
-    if (Object.keys(relevantSentences).length === 0) {
-        return relevantSentences;
-    }
-
-    try {
-        // Create a port for streaming communication
-        const port = browser.runtime.connect();
-        let allTranslations = {};
-
-        // Set up promise to wait for completion
-        const translationComplete = new Promise((resolve, reject) => {
-            port.onMessage.addListener((message) => {
-                switch (message.type) {
-                    case 'PARTIAL_RESULT':
-                        // Merge new translations and update UI
-                        allTranslations = { ...allTranslations, ...message.translations };
-                        translateAndReplace(state, sentences, allTranslations);
-                        break;
-                    case 'TRANSLATION_COMPLETE':
-                        resolve(message.translations);
-                        port.disconnect();
-                        break;
-                }
-            });
-        });
-
-        // Send translation request
-        port.postMessage({
-            type: 'PARTIAL_TRANSLATE',
-            payload: {
-                sentences: relevantSentences,
-                knownWords: wordArray
-            }
-        });
-
-        // Wait for all translations to complete
-        const translations = await translationComplete;
-        return translations;
-    } catch (err) {
-        console.error("Translation failed:", err);
-        return sentences.map(s => ({ id: s.id, text: s.text }));
-    }
-}
-
-initialize();
+initialize().catch(err => console.error('Language Lens initialisation failed:', err));

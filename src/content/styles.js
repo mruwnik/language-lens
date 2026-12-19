@@ -1,6 +1,4 @@
-export const SPEAKER_ICON = `<svg width="16" height="16" viewBox="0 0 24 24" style="display:inline-block;vertical-align:middle;cursor:pointer;margin-left:4px">
-    <path fill="currentColor" d="M14,3.23V5.29C16.89,6.15 19,8.83 19,12C19,15.17 16.89,17.84 14,18.7V20.77C18,19.86 21,16.28 21,12C21,7.72 18,4.14 14,3.23M16.5,12C16.5,10.23 15.5,8.71 14,7.97V16C15.5,15.29 16.5,13.76 16.5,12M3,9V15H7L12,20V4L7,9H3Z"/>
-</svg>`;
+export const SPEAKER_ICON_PATH = "M14,3.23V5.29C16.89,6.15 19,8.83 19,12C19,15.17 16.89,17.84 14,18.7V20.77C18,19.86 21,16.28 21,12C21,7.72 18,4.14 14,3.23M16.5,12C16.5,10.23 15.5,8.71 14,7.97V16C15.5,15.29 16.5,13.76 16.5,12M3,9V15H7L12,20V4L7,9H3Z";
 
 export const TOOLTIP_STYLES = `
 .language-lens-word {
@@ -39,6 +37,7 @@ export const TOOLTIP_STYLES = `
     bottom: 100%;
 }
 .language-lens-tooltip-original {
+    display: block;
     color: #666;
     font-style: italic;
     margin-bottom: 8px;
@@ -60,6 +59,14 @@ export const TOOLTIP_STYLES = `
 }
 .language-lens-translation-reading {
     color: #666;
+}
+.language-lens-grammar {
+    color: #8a4b08;
+}
+.language-lens-speak-icon svg {
+    display: inline-block;
+    vertical-align: middle;
+    margin-left: 4px;
 }
 .language-lens-speak-icon {
     display: inline-flex;

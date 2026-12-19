@@ -7,17 +7,6 @@ export const debounce = (fn, ms) => {
     };
 };
 
-export const throttle = (fn, delay) => {
-    let lastCall = 0;
-    return (...args) => {
-        const now = Date.now();
-        if (now - lastCall >= delay) {
-            fn(...args);
-            lastCall = now;
-        }
-    };
-};
-
 // DOM utilities
 export const isVisible = node => {
     if (!node?.parentElement) return false;
