@@ -216,9 +216,11 @@ describe('LLM rewrites', () => {
 
 describe('DOM bookkeeping', () => {
     test('our own output and code are never collected again', () => {
-        const { jobs } = setup('<p>I eat.</p><code>eat()</code><script>eat</script>');
+        const { jobs, sentences } = setup('<p>I eat.</p><code>eat()</code><script>eat</script>');
         expect(jobs).toHaveLength(1);
-        renderJob(jobs[0], {}, ctx());
+        jobs[0].parts[0].fallback = sentences[0].candidates[0];
+        renderJob(jobs[0], { [sentences[0].id]: null }, ctx());
+        expect(document.querySelector('.language-lens-word')).not.toBeNull();
         resetProcessed();
         expect(collectRuns(document.body)).toEqual([]);
     });
@@ -599,6 +601,43 @@ describe('sentences across inline markup', () => {
         expect(a.getAttribute('href')).toBe('/x');
         expect(a.querySelector('.language-lens-word')).not.toBeNull();
         expect(p.querySelector('b').textContent).toBe('good');
+    });
+
+    describe('pages that keep references to their own nodes (React)', () => {
+        const rendered = () => {
+            const { sentences, jobs } = plan(LINKED);
+            // What a framework holds: every text node of the sentence, and its parent.
+            const held = [...document.querySelector('p').childNodes]
+                .flatMap(n => (n.nodeType === Node.TEXT_NODE ? [n] : [...n.childNodes]))
+                .map(node => ({ node, parent: node.parentNode }));
+            renderJob(jobs[0], { [sentences[0].id]: [
+                { t: 'Last time I went to the ' }, { w: 'library', item: 'library', native: '図書館', reading: 'としょかん', c: 0 },
+                { t: ' and saw a good ' }, { w: 'book', item: 'book', native: '本', reading: 'ほん', c: 1 }, { t: '.' },
+            ] }, ctx({ words: lib }));
+            return held;
+        };
+        const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+
+        test('its text nodes stay where they were', () => {
+            rendered().forEach(({ node, parent }) => expect(node.parentNode).toBe(parent));
+        });
+
+        test('removing one of them works, and takes our rendering of it away', async () => {
+            const held = rendered();
+            const { node, parent } = held.find(h => h.node.parentNode.tagName === 'A');
+            expect(() => parent.removeChild(node)).not.toThrow();
+            await settle();
+            expect(parent.querySelector('.language-lens-word')).toBeNull();
+            expect(parent.textContent).toBe('');
+        });
+
+        test('changing one shows the page\'s new text instead of ours', async () => {
+            const held = rendered();
+            const { node } = held.at(-1); // ' book.'
+            node.data = ' magazine.';
+            await settle();
+            expect(visibleText(document.querySelector('p'))).toBe('Last time I went to the 図書館 and saw a good magazine.');
+        });
     });
 
     test('an identity rewrite leaves every element in place and the text unchanged', () => {

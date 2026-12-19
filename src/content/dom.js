@@ -345,13 +345,37 @@ const fallbackElement = (piece, text, ctx) => {
     return span;
 };
 
+// Pages (React and the like) keep references to their text nodes and later remove or rewrite
+// them, so a page's node is never moved or replaced: our rendering goes in just before it, and
+// the node stays in place, emptied. If the page then removes or rewrites it, ours goes.
+const drawnBefore = new WeakMap(); // page text node -> our container
+const pageNodes = new WeakMap(); // our container -> page text node
+
+const undraw = node => {
+    const container = drawnBefore.get(node);
+    drawnBefore.delete(node);
+    container?.remove();
+};
+
+const guard = new MutationObserver(records => records.forEach(r => {
+    // Our own emptying sets '', and restoring forgets the node first.
+    if (r.type === 'characterData') {
+        if (drawnBefore.has(r.target) && r.target.data !== '') undraw(r.target);
+    } else {
+        r.removedNodes.forEach(n => drawnBefore.has(n) && undraw(n));
+    }
+}));
+
 /**
- * Replaces a text node with a container holding the original text and replacement pieces
+ * Draws a text node's replacement pieces just before it, in a container holding the original
+ * text and the pieces
  * ({start, end, segments, candidates} or {start, end, word: {key, item?, surface}}).
  * ctx: {words (key -> best item), items (id -> item), settings, onWord(el, item), onAsk(item),
  *   onKnew(item), onWrongHere(item, sentence, fromLlm), onReading(item, reading), onSpeak(item, text)}
  */
 export const renderNode = (node, pieces, ctx) => {
+    // A node with nothing to replace is left alone.
+    if (!pieces.length) return null;
     const text = node.nodeValue;
     const container = el('span', CONTAINER);
     let pos = 0;
@@ -369,12 +393,22 @@ export const renderNode = (node, pieces, ctx) => {
     });
     container.appendChild(document.createTextNode(text.slice(pos)));
     originals.set(container, text);
-    node.replaceWith(container);
+    node.before(container);
+    pageNodes.set(container, node);
+    drawnBefore.set(node, container);
+    node.data = '';
+    guard.observe(node, { characterData: true });
+    guard.observe(node.parentNode, { childList: true });
     return container;
 };
 
 export const restoreOriginals = root => {
     root.querySelectorAll(`.${CONTAINER}`).forEach(container => {
-        if (originals.has(container)) container.replaceWith(document.createTextNode(originals.get(container)));
+        const node = pageNodes.get(container);
+        if (node && drawnBefore.get(node) === container) {
+            drawnBefore.delete(node);
+            if (node.data === '') node.data = originals.get(container);
+        }
+        container.remove();
     });
 };
