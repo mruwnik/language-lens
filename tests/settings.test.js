@@ -29,19 +29,31 @@ beforeEach(() => {
 });
 
 describe('matchesUrlPattern', () => {
+    // URLs come as host/path, without the scheme.
     test.each([
-        ['https://example.com/page', 'example.com', true],
-        ['https://exampleXcom/page', 'example.com', false],
-        ['https://sub.example.org/a', '*.example.org', true],
-        ['https://example.com/blog/post', 'example.com/blog/*', true],
-        ['https://example.com/shop', 'example.com/blog/*', false],
-        ['https://example.com/a+b', 'example.com/a+b', true],
-        ['https://example.com/aab', 'example.com/a+b', false],
-        ['https://example.com/q?x=1', 'example.com/q?x=1', true],
-        ['https://example.com/[x]', 'example.com/[x]', true],
-        ['https://example.com/x', '[', false],
-        ['https://example.com/(a|b)', '(a|b)', true],
-        ['https://example.com/a', '(a|b)', false],
+        ['example.com/page', 'example.com', true],
+        ['example.com', 'example.com', true],
+        ['www.example.com/page', 'example.com', true],
+        ['netflix.com', 'x.com', false],
+        ['x.com.evil.net', 'x.com', false],
+        ['site.net/x.com', 'x.com', false],
+        ['site.net/a.x.com', 'x.com', false],
+        ['site.net/a.example.com/blog', 'example.com/blog', false],
+        ['exampleXcom/page', 'example.com', false],
+        ['sub.example.org/a', '*.example.org', true],
+        ['evil.net/a.example.org', '*.example.org', false],
+        ['example.com/blog/post', 'example.com/blog/*', true],
+        ['example.com/blog/post', 'example.com/blog', true],
+        ['www.example.com/blog/post', 'example.com/blog', true],
+        ['notexample.com/blog/post', 'example.com/blog', false],
+        ['example.com/shop', 'example.com/blog/*', false],
+        ['example.com/a+b', 'example.com/a+b', true],
+        ['example.com/aab', 'example.com/a+b', false],
+        ['example.com/q?x=1', 'example.com/q?x=1', true],
+        ['example.com/[x]', 'example.com/[x]', true],
+        ['example.com/x', '[', false],
+        ['example.com/(a|b)', 'example.com/(a|b)', true],
+        ['example.com/a', 'example.com/(a|b)', false],
     ])('%s vs %s => %s', (url, pattern, expected) => {
         expect(matchesUrlPattern(url, pattern)).toBe(expected);
     });
