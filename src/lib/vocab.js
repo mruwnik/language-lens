@@ -4,7 +4,8 @@
 import { debounce } from './utils.js';
 import { isKanji } from './textProcessing.js';
 import { isoLocal, localDay } from './fsrs.js';
-import { blockKey, migrate, itemsView, keyItems, rewriteOption, displaySignature } from './items.js';
+import { blockKey, migrate, itemsView, keyItems, rewriteOption } from './items.js';
+import { readLanguage, displayKey } from './languageData.js';
 
 export { eligibleKeys } from './items.js';
 
@@ -39,8 +40,8 @@ export async function loadVocab() {
     const { lastLanguage } = await browser.storage.local.get(['lastLanguage']);
     const previousLang = currentLang;
     currentLang = lastLanguage ?? 'ja';
-    const { [currentLang]: stored, [blocksKey(currentLang)]: blocks = [] } =
-        await browser.storage.local.get([currentLang, blocksKey(currentLang)]);
+    const { [blocksKey(currentLang)]: blocks = [] } = await browser.storage.local.get([blocksKey(currentLang)]);
+    const stored = await readLanguage(currentLang);
     // Blocks marked here may not have reached storage yet.
     blocked = new Set([...blocks, ...(currentLang === previousLang ? blocked : [])]);
     const data = migrate(stored);
@@ -55,10 +56,6 @@ export async function loadVocab() {
     };
 }
 
-// The store stamps each write with what it displays; older data has no stamp to compare.
-const displayChanged = ({ oldValue, newValue }) => (oldValue?.display && newValue?.display
-    ? oldValue.display !== newValue.display
-    : displaySignature(migrate(oldValue)) !== displaySignature(migrate(newValue)));
 
 /** Calls `cb(vocab)` when what is displayed would change; schedule and count updates are ignored. */
 export function onVocabChanged(cb) {
@@ -69,8 +66,8 @@ export function onVocabChanged(cb) {
         if (blocks) blocked = new Set(blocks.newValue ?? []);
         const langChanged = changes.lastLanguage
             && (changes.lastLanguage.newValue ?? 'ja') !== currentLang;
-        const vocabChange = changes[currentLang];
-        if (langChanged || (vocabChange && displayChanged(vocabChange))) cb(await loadVocab());
+        // The store rewrites the stamp only when what is displayed changed.
+        if (langChanged || changes[displayKey(currentLang)]) cb(await loadVocab());
     });
 }
 

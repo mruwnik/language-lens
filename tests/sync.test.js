@@ -104,7 +104,7 @@ beforeEach(() => {
 });
 
 const store = () => require('../src/background/vocabStore.js');
-const items = () => storage.ja.items;
+const items = () => Object.fromEntries(Object.entries(storage.ja.items).map(([id, i]) => [id, { ...i, ...storage[`state:ja:${id}`] }]));
 const queued = () => Object.keys(storage).filter(k => k.startsWith('outbox:ja:')).sort().flatMap(k => storage[k]);
 
 test('off unless enabled with a server', async () => {

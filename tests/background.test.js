@@ -63,8 +63,9 @@ test('vocabulary writes go through the background', async () => {
     browser.storage.local.get.mockResolvedValue({});
     const { data } = await sendMessage({ type: 'UPDATE_VOCAB', lang: 'xx', update: { words: { cat: { native: 'c' } } } });
     expect(data.words.cat).toMatchObject({ native: 'c', item: 'c' });
-    const { words, ...stored } = data;
-    expect(browser.storage.local.set).toHaveBeenCalledWith({ xx: stored });
+    const [written] = browser.storage.local.set.mock.calls[0];
+    expect(written.xx.items.c).toMatchObject({ keys: ['cat'] });
+    expect(written['state:xx:c']).toMatchObject({ viewCount: 0 });
 });
 
 test('icon state reads spend across all models against the dollar cap', async () => {

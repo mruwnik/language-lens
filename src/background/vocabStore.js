@@ -5,7 +5,7 @@
 // `outbox:<lang>` the learning events and explicit edits not yet accepted by the server.
 // An item's schedule is fold(its outbox events, item.base): base is the server's state once
 // synced, otherwise empty, so standalone the outbox is the item's whole history.
-import { withDefaults } from '../lib/languageData.js';
+import { withDefaults, mergeStates, splitStates, stateKey, displayKey } from '../lib/languageData.js';
 import { fold, localDay, isoLocal } from '../lib/fsrs.js';
 import { blockKey, front, newItem, put, setKanjiOverride, wordsView, displayStamp } from '../lib/items.js';
 
@@ -62,41 +62,61 @@ const loadOutbox = async (lang, stored) => {
     return { outbox, before, legacy: Array.isArray(legacy) };
 };
 
-const saveOutbox = async (lang, data, { outbox, before, legacy }) => {
+/** The outbox's changed days, and the days it no longer has. */
+const outboxChanges = (lang, { outbox, before, legacy }, update) => {
     const now = byDay(outbox);
     const days = [...now.keys()].sort();
-    const update = data ? { [lang]: data } : {};
     now.forEach((entries, day) => {
         if (before.get(day) !== JSON.stringify(entries)) update[shardKey(lang, day)] = entries;
     });
     if (days.join() !== [...before.keys()].join()) update[daysKey(lang)] = days;
-    await browser.storage.local.set(update);
-    // Removed only once the days holding them are written.
     const gone = [...before.keys()].filter(d => !now.has(d)).map(d => shardKey(lang, d));
     if (legacy) gone.push(legacyOutboxKey(lang));
-    if (gone.length) await browser.storage.local.remove(gone);
+    return gone;
 };
 
-const readStored = lang => browser.storage.local.get([lang, daysKey(lang), legacyOutboxKey(lang), 'syncSettings']);
+/** The entry when it changed, each changed item state, and the display stamp when it changed. */
+const dataChanges = (lang, data, { stored, entryBefore, states }, update) => {
+    const { entry, states: now } = splitStates(data);
+    if (JSON.stringify(entry) !== entryBefore) update[lang] = entry;
+    now.forEach((own, id) => {
+        if (states.get(id) !== JSON.stringify(own)) update[stateKey(lang, id)] = own;
+    });
+    const stamp = displayStamp(data);
+    if (stamp !== stored[displayKey(lang)]) update[displayKey(lang)] = stamp;
+    return [...states.keys()].filter(id => !now.has(id)).map(id => stateKey(lang, id));
+};
+
+const readStored = async lang => {
+    const stored = await browser.storage.local.get([lang, daysKey(lang), legacyOutboxKey(lang), displayKey(lang), 'syncSettings']);
+    // Serialised now: changes mutate the items, which share arrays with what was read.
+    const entryBefore = JSON.stringify(stored[lang] ?? null);
+    const { entry, states } = await mergeStates(lang, stored[lang]);
+    return { stored, entry, entryBefore, states };
+};
 
 const write = (lang, change, { defaults = false } = {}) => serially(async () => {
-    const stored = await readStored(lang);
-    const loaded = await loadOutbox(lang, stored);
-    const state = { data: stored[lang] || defaults ? withDefaults(lang, stored[lang]) : null, outbox: loaded.outbox };
+    const read = await readStored(lang);
+    const loaded = await loadOutbox(lang, read.stored);
+    const state = { data: read.entry || defaults ? withDefaults(lang, read.entry) : null, outbox: loaded.outbox };
     if (await change(state)) {
         // Syncing drains the outbox; compacting would drop events the server hasn't had.
-        if (!stored.syncSettings?.enabled) compact(state);
-        if (state.data) state.data.display = displayStamp(state.data);
-        await saveOutbox(lang, state.data, { ...loaded, outbox: state.outbox });
+        if (!read.stored.syncSettings?.enabled) compact(state);
+        const update = {};
+        const gone = outboxChanges(lang, { ...loaded, outbox: state.outbox }, update);
+        if (state.data) gone.push(...dataChanges(lang, state.data, read, update));
+        if (Object.keys(update).length) await browser.storage.local.set(update);
+        // Removed only once what replaces them is written.
+        if (gone.length) await browser.storage.local.remove(gone);
     }
     return state;
 });
 
 /** Reads without the writer, for callers that only look. */
 export const readLang = async lang => {
-    const stored = await readStored(lang);
-    const { outbox } = await loadOutbox(lang, stored);
-    return { data: stored[lang] ? withDefaults(lang, stored[lang]) : null, outbox };
+    const read = await readStored(lang);
+    const { outbox } = await loadOutbox(lang, read.stored);
+    return { data: read.entry ? withDefaults(lang, read.entry) : null, outbox };
 };
 
 /** Events by item, in outbox order; grouped once, since a sync touches most items. */

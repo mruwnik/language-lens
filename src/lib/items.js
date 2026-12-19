@@ -165,7 +165,7 @@ export const eligibleKeys = ({ words }, now = Date.now()) => {
 const DISPLAY_FIELDS = ['native', 'ruby', 'useKanji', 'gloss', 'keys'];
 
 /** Everything about `data` that shows on pages, as a string; equal strings render alike. */
-export const displaySignature = data => JSON.stringify([
+const displaySignature = data => JSON.stringify([
     data?.settings ?? {},
     Object.entries(itemsView(data))
         .map(([id, w]) => [id, ...DISPLAY_FIELDS.map(f => w[f] ?? null)])

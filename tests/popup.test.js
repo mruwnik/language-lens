@@ -63,6 +63,8 @@ const { handleVocabMessage } = require('../src/background/vocabStore.js');
 const XSS = '<img src=x onerror="window.pwned=1">';
 
 let store;
+// An item whole: the store keeps views and schedules under the item's own key.
+const stored = id => ({ ...store.ja.items[id], ...store[`state:ja:${id}`] });
 const useStore = (initial) => {
     store = initial;
     browser.storage.local.get.mockImplementation(async keys => Object.fromEntries(
@@ -169,10 +171,9 @@ describe('Storage Functions', () => {
         test('adds to what is in storage, not a stale copy', async () => {
             useStore({ ja: { words: { existing: { native: 'x', viewCount: 9 } }, settings: { voice: 'ja-JP' } } });
             expect(await addWord('ja', 'test', 'テスト', 'てすと')).toEqual({ error: null });
-            expect(store.ja.items).toEqual({
-                x: expect.objectContaining({ keys: ['existing'], viewCount: 9 }),
-                テスト: expect.objectContaining({ keys: ['test'], reading: 'てすと', viewCount: 0 }),
-            });
+            expect(Object.keys(store.ja.items)).toEqual(['x', 'テスト']);
+            expect(stored('x')).toMatchObject({ keys: ['existing'], viewCount: 9 });
+            expect(stored('テスト')).toMatchObject({ keys: ['test'], reading: 'てすと', viewCount: 0 });
             expect(store.ja.settings).toEqual({ voice: 'ja-JP' });
         });
 
@@ -345,7 +346,7 @@ describe('DOM Functions', () => {
             expect(inputs.newEnglish.value).toBe('');
             expect(inputs.newTranslation.value).toBe('');
             expect(inputs.newFurigana.value).toBe('');
-            expect(store.ja.items.テスト).toMatchObject({ keys: ['test'], reading: 'てすと', viewCount: 0 });
+            expect(stored('テスト')).toMatchObject({ keys: ['test'], reading: 'てすと', viewCount: 0 });
         });
 
         test('shows an inline error when the word is invalid', async () => {
@@ -406,14 +407,14 @@ describe('DOM Functions', () => {
             row('cat').querySelector('.retire-btn').click();
             await new Promise(resolve => setTimeout(resolve, 0));
             expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: 'UPDATE_VOCAB', lang: 'ja', update: { retire: { 猫: true } } });
-            expect(store.ja.items['猫'].retired).toBe(true);
+            expect(stored('猫').retired).toBe(true);
             expect(row('cat').classList.contains('retired')).toBe(true);
             expect(row('cat').querySelector('.retire-btn').textContent).toBe('restore');
             expect(row('dog').classList.contains('retired')).toBe(false);
 
             row('cat').querySelector('.retire-btn').click();
             await new Promise(resolve => setTimeout(resolve, 0));
-            expect(store.ja.items['猫'].retired).toBe(false);
+            expect(stored('猫').retired).toBe(false);
             expect(Object.keys(store).filter(k => k.startsWith('outbox:ja:')).sort().flatMap(k => store[k]).map(e => [e.event, e.source])).toEqual([['retire', 'lens-edit'], ['restore', 'lens-edit']]);
         });
 
@@ -475,7 +476,7 @@ describe('DOM Functions', () => {
             wordList.querySelector('.delete-btn').click();
             await new Promise(resolve => setTimeout(resolve, 0));
 
-            expect(store.ja.items.x).toMatchObject({ keys: [], retired: true });
+            expect(stored('x')).toMatchObject({ keys: [], retired: true });
             expect(browser.runtime.sendMessage).toHaveBeenCalledWith({ type: 'UPDATE_VOCAB', lang: 'ja', update: { words: { [XSS]: null } } });
             expect(document.querySelector('img')).toBeNull();
             expect(document.querySelector('.undo-message span').textContent).toBe(`"${XSS}" deleted`);

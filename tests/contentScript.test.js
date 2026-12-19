@@ -101,7 +101,7 @@ const start = async () => {
 const changeVocab = async words => {
     const old = storage.ja;
     storage.ja = { settings: {}, words: { ...old.words, ...words } };
-    await storageListener({ ja: { oldValue: old, newValue: storage.ja } }, 'local');
+    await storageListener({ ja: { oldValue: old, newValue: storage.ja }, 'display:ja': { newValue: String(Math.random()) } }, 'local');
     await settle();
 };
 
@@ -210,7 +210,7 @@ test('a key with several items offers them all; the one the rewrite picked is sh
     expect(sent('MARK_BAD_REWRITE')[0]).toMatchObject({ item: '回', native: '回' });
     const old = storage.ja;
     storage.ja = { ...old, items: { ...old.items, 猫: { keys: ['cat'] } } };
-    await storageListener({ ja: { oldValue: old, newValue: storage.ja } }, 'local');
+    await storageListener({ ja: { oldValue: old, newValue: storage.ja }, 'display:ja': { newValue: String(Math.random()) } }, 'local');
     await settle();
     expect(requests().at(-1).payload.sentences[0].candidates[0].items).toEqual(['時間']);
     expect(visible(p)).toBe('I went three 時間.');

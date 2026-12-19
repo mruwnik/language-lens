@@ -1,6 +1,6 @@
 import "../lib/browser.js";
 import { defaultDictionaries } from "../lib/defaultDictionaries.js";
-import { withDefaults } from "../lib/languageData.js";
+import { withDefaults, readLanguage } from "../lib/languageData.js";
 import { wordsView } from "../lib/items.js";
 import { initSyncSettings } from "./syncSettings.js";
 import {
@@ -71,7 +71,7 @@ export const clearInputs = (...inputs) =>
   inputs.forEach((input) => (input.value = ""));
 
 export const loadLanguageData = async (lang) => {
-  const data = withDefaults(lang, (await browser.storage.local.get(lang))[lang]);
+  const data = withDefaults(lang, await readLanguage(lang));
   return { ...data, words: wordsView(data, { withRetired: true }) };
 };
 
