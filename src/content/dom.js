@@ -25,7 +25,7 @@ const isElement = n => n?.nodeType === Node.ELEMENT_NODE;
 const boxless = el => getComputedStyle(el).display === 'contents';
 const ownText = el => [...el.childNodes].flatMap(n => {
     if (n.nodeType === Node.TEXT_NODE) return !processed.has(n) && n.nodeValue.trim() ? [n] : [];
-    return isElement(n) && !skipElement(n) && boxless(n) ? ownText(n) : [];
+    return isElement(n) && !skipElement(n) && boxless(n) && getComputedStyle(n).visibility !== 'hidden' ? ownText(n) : [];
 });
 
 /**

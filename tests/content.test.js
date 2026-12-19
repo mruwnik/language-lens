@@ -198,6 +198,12 @@ describe('DOM bookkeeping', () => {
         expect(takeText(p).map(n => n.nodeValue)).toEqual(['I ', 'eat ', 'a ', '.']);
     });
 
+    test('text in hidden boxless wrappers is not taken', () => {
+        document.body.innerHTML = '<p>I <x-a style="display: contents; visibility: hidden">secret</x-a>.</p>';
+        resetProcessed();
+        expect(takeText(document.querySelector('p')).map(n => n.nodeValue)).toEqual(['I ', '.']);
+    });
+
     test('restoreOriginals puts the page text back', () => {
         const { jobs } = setup('<p>I eat fish.</p>');
         renderNode(jobs[0].node, piecesFor(jobs[0], {}), ctx());
