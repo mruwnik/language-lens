@@ -45,8 +45,6 @@
 
     "permissions": [
       "storage",
-      "activeTab",
-      "scripting",
       "identity",
       "alarms"
     ],
@@ -65,15 +63,8 @@
     ],
   
     "content_security_policy": {
-      "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'"
+      "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'"
     },
-  
-    "web_accessible_resources": [
-      {
-        "resources": ["icons/*"],
-        "matches": ["<all_urls>"]
-      }
-    ],
   
     "browser_specific_settings": {
       "gecko": {
