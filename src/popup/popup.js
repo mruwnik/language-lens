@@ -10,7 +10,7 @@ import {
 } from "../lib/settings.js";
 import { LLM_PROVIDERS } from "../lib/constants.js";
 import { loadTokenCounts, getDateKey, getMonthStartKey } from "../lib/tokenCounter.js";
-import { formatTooltip, getDisplayText, speakWord } from "../lib/wordDisplay.js";
+import { formatTooltip, getDisplayParts, speakWord } from "../lib/wordDisplay.js";
 import { debounce } from "../lib/utils.js";
 
 export const MESSAGES = {
@@ -122,9 +122,8 @@ const updateHeader = (lang, data) => {
 };
 
 const displayNode = (data, settings) => {
-  const text = getDisplayText(data, settings) ?? "";
-  if (text === data.native || text === data.ruby) return text;
-  return el("ruby", {}, data.native, el("rt", { textContent: data.ruby }));
+  const parts = getDisplayParts(data, settings);
+  return parts.reading ? el("ruby", {}, parts.base, el("rt", { textContent: parts.reading })) : parts.text;
 };
 
 const showUndoMessage = (lang, key, wordData) => {
