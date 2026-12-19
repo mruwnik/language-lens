@@ -27,7 +27,7 @@ const NO_INFLECT = new Set(`
 `.split(/\s+/).filter(Boolean));
 
 // Complete form lists: these replace the regular rules for the key.
-const IRREGULAR = {
+const IRREGULAR = new Map(Object.entries({
     eat: ['eats', 'ate', 'eaten', 'eating'],
     drink: ['drinks', 'drank', 'drunk', 'drinking'],
     sleep: ['sleeps', 'slept', 'sleeping'],
@@ -45,7 +45,7 @@ const IRREGULAR = {
     man: ['men'],
     woman: ['women'],
     child: ['children'],
-};
+}));
 
 const VOWEL = /[aeiou]/;
 const doublesFinal = w =>
@@ -70,7 +70,7 @@ const inflect = key => {
     const last = words.pop();
     const prefix = words.length ? words.join(' ') + ' ' : '';
     let forms;
-    if (IRREGULAR[last]) forms = IRREGULAR[last];
+    if (IRREGULAR.has(last)) forms = IRREGULAR.get(last);
     else if (NO_INFLECT.has(last) || last.length < 3 || !VOWEL.test(last)) forms = [];
     else forms = regularForms(last);
     return forms.map(f => prefix + f);
@@ -102,10 +102,8 @@ export const buildMatcher = keys => {
     const after = `(?![\\p{L}\\p{N}_]|['’](?!s(?![\\p{L}\\p{N}_]))\\p{L})`;
     const pattern = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${alternation})${after}`, 'giu');
 
-    return text => [...(text ?? '').matchAll(pattern)].map(m => ({
-        key: formToKey.get(normalizeSurface(m[0])),
-        start: m.index,
-        end: m.index + m[0].length,
-        surface: m[0],
-    }));
+    // The `i` flag also folds look-alikes such as ſ→s, which have no entry in formToKey.
+    return text => [...(text ?? '').matchAll(pattern)]
+        .map(m => ({ key: formToKey.get(normalizeSurface(m[0])), start: m.index, end: m.index + m[0].length, surface: m[0] }))
+        .filter(m => m.key !== undefined);
 };

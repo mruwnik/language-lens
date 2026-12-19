@@ -17,7 +17,7 @@ const GRAMMAR_LEVELS = {
 };
 // ---------------------------------------------------------------------------------------------
 
-export const effectiveGrammarLevel = level => (level in GRAMMAR_LEVELS ? level : 0);
+export const effectiveGrammarLevel = level => (Object.hasOwn(GRAMMAR_LEVELS, level) ? level : 0);
 
 const allowsGrammar = level => GRAMMAR_LEVELS[effectiveGrammarLevel(level)].allowsGrammar;
 

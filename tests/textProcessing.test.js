@@ -79,4 +79,12 @@ describe('buildMatcher', () => {
     test('empty vocabulary matches nothing', () => {
         expect(buildMatcher([])('anything')).toEqual([]);
     });
+
+    test('Object.prototype names are ordinary words', () => {
+        expect(keysIn(buildMatcher(['constructor', 'toString']), 'A constructor.')).toEqual([['constructor', 'constructor']]);
+    });
+
+    test('case-folding look-alikes never produce a match without a key', () => {
+        expect(buildMatcher(['sleep'])('ſleep sleep')).toEqual([{ key: 'sleep', start: 6, end: 11, surface: 'sleep' }]);
+    });
 });

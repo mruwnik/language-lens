@@ -48,6 +48,7 @@ describe('prompt', () => {
         expect(effectiveGrammarLevel(0)).toBe(0);
         expect(effectiveGrammarLevel(undefined)).toBe(0);
         expect(effectiveGrammarLevel(7)).toBe(0);
+        expect(effectiveGrammarLevel('constructor')).toBe(0);
         expect(rewriteSystemPrompt(7)).toBe(rewriteSystemPrompt(0));
     });
 
