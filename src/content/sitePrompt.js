@@ -3,7 +3,7 @@
 
 const READING_WORDS = 250;
 const ARTICLE_WORDS = 100;
-const CARD_WIDTH = 280;
+const CARD_WIDTH = 260;
 
 const wordCount = text => (text.match(/[\p{L}\p{N}]+/gu) ?? []).length;
 
@@ -37,11 +37,10 @@ const pageIsDark = () => {
     return false;
 };
 
-// Room for the card beside the text, so it never covers what is being read.
-const roomBeside = () => {
+// Where the text being read ends on the right.
+const textRight = () => {
     const text = document.querySelector('article') ?? [...document.querySelectorAll('p')].find(nearView);
-    const right = text ? text.getBoundingClientRect().right : window.innerWidth;
-    return window.innerWidth - right >= CARD_WIDTH + 16;
+    return text ? text.getBoundingClientRect().right : window.innerWidth;
 };
 
 const STYLES = `
@@ -60,8 +59,9 @@ button {
 button.yes { border-color: #8db88d; }
 button:hover { background: #e8f0fe; }
 .badge {
-    all: unset; box-sizing: border-box; width: 28px; height: 28px; border-radius: 14px; cursor: pointer;
-    background: #fff; color: #555; border: 1px solid #d8d8d8; text-align: center; line-height: 26px; font-size: 14px;
+    all: unset; box-sizing: border-box; width: 16px; height: 36px; border-radius: 8px 0 0 8px; cursor: pointer;
+    background: #fff; color: #555; border: 1px solid #d8d8d8; border-right: none;
+    display: flex; align-items: center; justify-content: center; font-size: 11px;
 }
 .dark { background: #2a2b30; color: #ddd; border-color: #44464d; }
 .dark button { background: #35373d; border-color: #50525a; }
@@ -101,13 +101,10 @@ export const showSitePrompt = ({ host: site, onAnswer }) => {
     const yes = el('button', 'yes', 'Yes');
     const no = el('button', 'no', 'Not here');
     card.append(text, yes, no);
-    // あ: a hint of what it is, small enough to sit over a narrow page.
+    // あ: a hint of what it is, on a tab slim enough for a phone's side padding.
     const badge = el('button', `badge${dark ? ' dark' : ''}`, 'あ');
     badge.setAttribute('aria-label', `Language Lens on ${site}?`);
     badge.title = `Language Lens on ${site}?`;
-    const compact = !roomBeside();
-    card.hidden = compact;
-    badge.hidden = !compact;
     root.append(style, card, badge);
 
     const remove = () => host.remove();
@@ -127,5 +124,10 @@ export const showSitePrompt = ({ host: site, onAnswer }) => {
         onAnswer('no');
     }));
     document.body.appendChild(host);
+    // In full only where, as drawn, it stays clear of the text; else a tab at the edge.
+    const compact = card.getBoundingClientRect().left < textRight() + 8;
+    card.hidden = compact;
+    badge.hidden = !compact;
+    if (compact) host.style.setProperty('right', '0px', 'important');
     return { remove };
 };

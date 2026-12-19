@@ -67,6 +67,18 @@ describe('the question', () => {
         expect(hostEl()).toBeNull();
     });
 
+    test('beside a narrow column it shows in full, clear of the text', () => {
+        // The text ends at 700px; the card, as drawn, starts right of it.
+        const rect = Element.prototype.getBoundingClientRect.getMockImplementation();
+        Element.prototype.getBoundingClientRect.mockImplementation(function () {
+            return this.classList?.contains('card') ? { top: 700, bottom: 760, left: 760, right: 1010, width: 250, height: 60 } : rect.call(this);
+        });
+        document.body.innerHTML = `<p>${words(50)}</p>`;
+        showSitePrompt({ host: 'x.com', onAnswer: () => {} });
+        expect(shadow.querySelector('.card').hidden).toBe(false);
+        expect(shadow.querySelector('.badge').hidden).toBe(true);
+    });
+
     test('on a narrow screen it waits as a small badge until tapped', () => {
         window.innerWidth = 400;
         showSitePrompt({ host: 'x.com', onAnswer: () => {} });
