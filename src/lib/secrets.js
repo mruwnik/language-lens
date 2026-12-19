@@ -11,6 +11,17 @@ const open = () => new Promise((resolve, reject) => {
     req.onerror = () => reject(req.error);
 });
 
+// Firefox set to never remember history has no IndexedDB in extensions; storage.local still
+// works there, so secrets stay there, as exposed as before, rather than not working at all.
+let checked = null;
+const usable = () => (checked ??= open().then(db => {
+    db.close();
+    return true;
+}, err => {
+    console.warn('No IndexedDB; keeping keys in storage.local:', err);
+    return false;
+}));
+
 const inStore = async (mode, fn) => {
     const db = await open();
     try {
@@ -43,6 +54,12 @@ const withStore = async (mode, fn) => {
     return inStore(mode, fn);
 };
 
-export const getSecret = key => withStore('readonly', store => store.get(key));
-export const setSecret = (key, value) => withStore('readwrite', store => { store.put(value, key); });
-export const removeSecret = key => withStore('readwrite', store => { store.delete(key); });
+export const getSecret = async key => ((await usable())
+    ? withStore('readonly', store => store.get(key))
+    : (await browser.storage.local.get([key]))[key]);
+export const setSecret = async (key, value) => ((await usable())
+    ? withStore('readwrite', store => { store.put(value, key); })
+    : browser.storage.local.set({ [key]: value }));
+export const removeSecret = async key => ((await usable())
+    ? withStore('readwrite', store => { store.delete(key); })
+    : browser.storage.local.remove(key));

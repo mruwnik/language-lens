@@ -32,7 +32,14 @@ test('secrets an older version left in storage.local move out on first read, wit
     expect(await require('../src/lib/secrets.js').getSecret('syncAuth')).toEqual({ access_token: 'A' });
 });
 
-test('a store that cannot open fails loudly', async () => {
+test('without IndexedDB (Firefox never remembering history) keys stay in storage.local and still work', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
     global.indexedDB = { open: () => { throw new Error('IndexedDB unavailable'); } };
-    await expect(secrets.setSecret('googleApiKey', 'k')).rejects.toThrow(/unavailable/);
+    storage = { googleApiKey: 'old' };
+    expect(await secrets.getSecret('googleApiKey')).toBe('old');
+    await secrets.setSecret('googleApiKey', 'k');
+    expect(storage.googleApiKey).toBe('k');
+    await secrets.removeSecret('googleApiKey');
+    expect(storage).toEqual({});
+    console.warn.mockRestore();
 });
