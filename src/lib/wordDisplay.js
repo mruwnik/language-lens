@@ -7,28 +7,28 @@
  * @returns {string} HTML string with proper formatting
  */
 export function getDisplayText(wordData, settings = {}) {
-    // If there are no ruby, or the word should just be shown as native (i.e. kanji),
-    // then just show the native word.
+    const parts = getDisplayParts(wordData, settings);
+    return parts.reading ? `<ruby>${parts.base}<rt>${parts.reading}</rt></ruby>` : parts.text;
+}
+
+/**
+ * Structured form of getDisplayText, for building DOM without HTML strings.
+ * @returns {{text: string} | {base: string, reading: string}}
+ */
+export function getDisplayParts(wordData, settings = {}) {
     if (wordData.useKanji || !wordData.ruby) {
-        return wordData.native;
+        return { text: wordData.native };
     }
-
-    // If kanji display is disabled, show only ruby
-    if (settings.showKanji === false) {
-        return wordData.ruby;
+    if (settings?.showKanji === false) {
+        return { text: wordData.ruby };
     }
-
-    // If the word should be shown as kanji, check if the user has seen all the kanji in the word.
-    const minViews = settings.minKanjiViews || 100;
+    const minViews = settings?.minKanjiViews || 100;
     const allKanjiSeen = [...wordData.native]
         .filter(char => char.match(/[\u4e00-\u9faf]/))
         .every(kanji => (wordData.kanjiViewCounts?.[kanji] || 0) >= minViews);
-
-    if (allKanjiSeen) {
-        return wordData.native;
-    }
-
-    return `<ruby>${wordData.native}<rt>${wordData.ruby}</rt></ruby>`;
+    return allKanjiSeen
+        ? { text: wordData.native }
+        : { base: wordData.native, reading: wordData.ruby };
 }
 
 /**

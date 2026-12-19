@@ -13,15 +13,15 @@ const makeHash = str => {
 };
 
 /**
- * Key for the LLM's keep/drop decision on one sentence. Candidate positions are part of it
- * because decisions are stored as candidate indices.
+ * Key for the LLM's rewrite of one sentence. Display variants are not part of it (rendering
+ * is local), but each entry's translation is, so editing a word doesn't serve stale rewrites.
  */
-export const decisionKey = (text, candidates) => {
+export const rewriteKey = (text, candidates, grammarLevel, vocab = {}) => {
     const sig = candidates
-        .map(c => `${c.key.toLowerCase()}@${c.start}`)
+        .map(c => `${c.key.toLowerCase()}@${c.start}=${vocab[c.key]?.native ?? ''}`)
         .sort()
         .join(',');
-    return `${makeHash(text)}:${makeHash(sig)}`;
+    return `${makeHash(text)}:${makeHash(sig)}:${grammarLevel}`;
 };
 
 let cache = {};
@@ -33,7 +33,7 @@ export async function loadCache() {
         cache = translationCache ?? {};
         cleanupCache();
     } catch (err) {
-        console.error('Failed to load decision cache:', err);
+        console.error('Failed to load rewrite cache:', err);
         cache = {};
     }
 }
@@ -42,12 +42,12 @@ export const saveCache = debounce(async () => {
     try {
         await browser.storage.local.set({ translationCache: cache });
     } catch (err) {
-        console.error('Failed to save decision cache:', err);
+        console.error('Failed to save rewrite cache:', err);
     }
 }, 1000);
 
 const isValid = (entry, now) =>
-    Array.isArray(entry?.keep) && now - entry.timestamp < CACHE_EXPIRY_MS;
+    Array.isArray(entry?.segments) && now - entry.timestamp < CACHE_EXPIRY_MS;
 
 export const cleanupCache = () => {
     const now = Date.now();
@@ -61,13 +61,13 @@ export const cleanupCache = () => {
     }
 };
 
-export const getDecision = key => (isValid(cache[key], Date.now()) ? cache[key].keep : null);
+export const getRewrite = key => (isValid(cache[key], Date.now()) ? cache[key].segments : null);
 
-export const setDecision = (key, keep) => {
-    cache[key] = { keep, timestamp: Date.now() };
+export const setRewrite = (key, segments) => {
+    cache[key] = { segments, timestamp: Date.now() };
     if (Object.keys(cache).length > CACHE_MAX_SIZE) cleanupCache();
     saveCache();
-    settlePending(key, keep);
+    settlePending(key, segments);
 };
 
 /** Returns true if the caller now owns the request for `key` and must settle it. */
@@ -81,10 +81,10 @@ export const claimPending = key => {
 
 export const getPending = key => pending.get(key)?.promise;
 
-/** `keep` of null means "no LLM decision, use the local matches". */
-export const settlePending = (key, keep) => {
+/** `segments` of null means "no LLM rewrite, replace locally". */
+export const settlePending = (key, segments) => {
     const entry = pending.get(key);
     if (!entry) return;
     pending.delete(key);
-    entry.resolve(keep);
+    entry.resolve(segments);
 };

@@ -1,8 +1,8 @@
 import { jest } from '@jest/globals';
 import {
-    decisionKey,
-    getDecision,
-    setDecision,
+    rewriteKey,
+    getRewrite,
+    setRewrite,
     claimPending,
     getPending,
     settlePending,
@@ -12,12 +12,14 @@ import {
 
 const candidates = [{ key: 'one', start: 4 }, { key: 'cat', start: 8 }];
 
-describe('decisionKey', () => {
-    test('depends only on the sentence and its own candidates', () => {
-        const a = decisionKey('I have one cat.', candidates);
-        expect(decisionKey('I have one cat.', [...candidates].reverse())).toBe(a);
-        expect(decisionKey('I have one cat.', candidates.slice(1))).not.toBe(a);
-        expect(decisionKey('I have one dog.', candidates)).not.toBe(a);
+describe('rewriteKey', () => {
+    test('depends only on the sentence, its own candidates and the grammar level', () => {
+        const a = rewriteKey('I have one cat.', candidates, 0);
+        expect(rewriteKey('I have one cat.', [...candidates].reverse(), 0)).toBe(a);
+        expect(rewriteKey('I have one cat.', candidates.slice(1), 0)).not.toBe(a);
+        expect(rewriteKey('I have one dog.', candidates, 0)).not.toBe(a);
+        expect(rewriteKey('I have one cat.', candidates, 1)).not.toBe(a);
+        expect(rewriteKey('I have one cat.', candidates, 0, { cat: { native: '猫' } })).not.toBe(a);
     });
 });
 
@@ -27,17 +29,17 @@ describe('decision cache', () => {
         browser.storage.local.get.mockResolvedValue({
             translationCache: {
                 legacy: { text: 'old rewritten sentence', timestamp: now },
-                stale: { keep: [0], timestamp: now - CACHE_EXPIRY_MS - 1 },
-                fresh: { keep: [1], timestamp: now },
+                stale: { segments: [{ t: 'a' }], timestamp: now - CACHE_EXPIRY_MS - 1 },
+                fresh: { segments: [{ t: 'b' }], timestamp: now },
             },
         });
         await loadCache();
-        expect(getDecision('legacy')).toBeNull();
-        expect(getDecision('stale')).toBeNull();
-        expect(getDecision('fresh')).toEqual([1]);
+        expect(getRewrite('legacy')).toBeNull();
+        expect(getRewrite('stale')).toBeNull();
+        expect(getRewrite('fresh')).toEqual([{ t: 'b' }]);
 
-        setDecision('k', [0, 2]);
-        expect(getDecision('k')).toEqual([0, 2]);
+        setRewrite('k', [{ t: 'c' }]);
+        expect(getRewrite('k')).toEqual([{ t: 'c' }]);
     });
 });
 
@@ -51,11 +53,11 @@ describe('pending decisions', () => {
         expect(getPending('p')).toBeUndefined();
     });
 
-    test('setDecision settles a pending entry', async () => {
+    test('setRewrite settles a pending entry', async () => {
         claimPending('q');
         const waiting = getPending('q');
-        setDecision('q', [1]);
-        await expect(waiting).resolves.toEqual([1]);
+        setRewrite('q', [{ t: 'd' }]);
+        await expect(waiting).resolves.toEqual([{ t: 'd' }]);
     });
 
     test('settling an unknown key is a no-op', () => {

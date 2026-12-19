@@ -1,10 +1,6 @@
 import { jest } from '@jest/globals';
-import {
-    callLlm,
-    buildSenseFilterPrompt,
-    parseSenseFilter,
-    SENSE_SCHEMA,
-} from '../src/lib/llmProviders.js';
+import { callLlm } from '../src/lib/llmProviders.js';
+import { REWRITE_SCHEMA } from '../src/lib/rewrite.js';
 
 const okJson = body => ({ ok: true, status: 200, json: async () => body });
 const lastBody = () => JSON.parse(global.fetch.mock.calls.at(-1)[1].body);
@@ -17,7 +13,7 @@ beforeEach(() => {
     browser.storage.local.set.mockResolvedValue();
 });
 
-const request = { system: 'SYS', prompt: 'PROMPT', schema: SENSE_SCHEMA };
+const request = { system: 'SYS', prompt: 'PROMPT', schema: REWRITE_SCHEMA };
 
 describe('Anthropic', () => {
     const settings = model => ({ llmProvider: 'anthropic', llmModel: model, apiKey: 'k' });
@@ -36,7 +32,7 @@ describe('Anthropic', () => {
         expect(body.messages).toEqual([{ role: 'user', content: 'PROMPT' }]);
         expect(body.output_config).toEqual({
             effort: 'low',
-            format: { type: 'json_schema', schema: SENSE_SCHEMA },
+            format: { type: 'json_schema', schema: REWRITE_SCHEMA },
         });
         expect(body).not.toHaveProperty('temperature');
         expect(body.max_tokens).toBeGreaterThan(1024);
@@ -112,35 +108,5 @@ describe('Google', () => {
         expect(lastBody().systemInstruction).toEqual({ parts: [{ text: 'SYS' }] });
         expect(lastBody().generationConfig).toEqual({ responseMimeType: 'application/json' });
         expect(Object.values(storedTokens()['gemini-2.5-flash'].input)).toEqual([30]);
-    });
-});
-
-describe('sense filter prompt and parsing', () => {
-    const sentences = [
-        { id: 's1', text: 'No one has one cat.', candidates: [
-            { key: 'one', start: 3, end: 6, surface: 'one' },
-            { key: 'one', start: 11, end: 14, surface: 'one' },
-        ] },
-        { id: 's2', text: 'I saw it.', candidates: [{ key: 'see', start: 2, end: 5, surface: 'saw' }] },
-    ];
-
-    test('prompt marks candidates and lists meanings', () => {
-        const prompt = buildSenseFilterPrompt(sentences, {
-            one: { native: '一', ruby: 'いち' },
-            see: { native: '見る', ruby: 'みる' },
-        });
-        expect(prompt).toContain('s1: No {0:one|one} has {1:one|one} cat.');
-        expect(prompt).toContain('s2: I {0:saw|see} it.');
-        expect(prompt).toContain('one = 一 (いち)');
-        expect(prompt).toContain('see = 見る (みる)');
-    });
-
-    test('parses valid output and drops invalid indices and ids', () => {
-        const text = '```json\n{"sentences":[{"id":"s1","keep":[1,1,7,-1,"0"]},{"id":"zz","keep":[0]}]}\n```';
-        expect(parseSenseFilter(text, sentences)).toEqual({ s1: [1] });
-    });
-
-    test.each(['not json', '{"sentences": 3}', ''])('unparseable output %p gives null', text => {
-        expect(parseSenseFilter(text, sentences)).toBeNull();
     });
 });
