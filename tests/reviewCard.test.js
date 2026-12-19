@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals';
-import { localDay, isoLocal } from '../src/lib/fsrs.js';
+import { localDay, isoLocal, fold } from '../src/lib/fsrs.js';
 import { createActiveTimer, pickReviewWords, showReviewCard, ACTIVE_MS, IDLE_MS } from '../src/content/reviewCard.js';
 
 const MIN = 60000;
@@ -75,6 +75,23 @@ describe('pickReviewWords', () => {
         expect(picked[0]).toMatchObject({ key: 'cappedOld', sentence: 'A sentence with cappedOld.', surface: 'cappedOld', word: words.cappedOld });
     });
 
+    test('on real folds, after the page\'s own weak passes and hovers', () => {
+        const at = daysAgo => isoLocal(new Date(now - daysAgo * 864e5));
+        const state = (events, base) => fold(events.map(([event, daysAgo]) => ({ event, ts: at(daysAgo) })), base);
+        const real = {
+            confirmedHovered: state([['good', 30], ['good', 10], ['asked', 0.01]]),
+            confirmedSeen: state([['good', 30], ['good', 10], ['recognized', 0.01]]),
+            brandNew: state([['recognized', 0.01]]),
+            // Months of weak passes only, folded into the base.
+            weakOnly: state([['recognized', 0.01]], { ...state([['good', 100]]), stability: 40, last_review: at(40), confirmed: false }),
+            gradedHere: { ...state([['good', 10], ['good', 0.01]]), queued: { good: today } },
+        };
+        const here = new Map(Object.keys(real).map(k => [k, { sentence: k }]));
+        const picked = pickReviewWords({ shown: here, words: real, hovered: new Set(['confirmedHovered']), now, today });
+        expect(real.weakOnly.capped).toBe(true);
+        expect(picked.map(p => p.key)).toEqual(['weakOnly', 'confirmedHovered', 'brandNew']);
+    });
+
     test('only words shown on this page, at most five', () => {
         const few = new Map([['plain', { sentence: 's' }], ['cappedOld', { sentence: 's' }]]);
         expect(pickReviewWords({ shown: few, words, hovered: new Set(), now, today }).map(p => p.key)).toEqual(['cappedOld']);
@@ -148,9 +165,12 @@ describe('the card', () => {
         expect(closed).toHaveBeenCalledTimes(1);
     });
 
-    test('keys typed into the page\'s fields are left alone', () => {
+    test('keys typed into the page\'s fields are left alone, in shadow DOM too', () => {
         const input = document.body.appendChild(document.createElement('input'));
         input.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+        const widget = document.body.appendChild(document.createElement('div'));
+        const inner = widget.attachShadow({ mode: 'open' }).appendChild(document.createElement('textarea'));
+        inner.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, composed: true }));
         expect(q('.answer').hidden).toBe(true);
     });
 });

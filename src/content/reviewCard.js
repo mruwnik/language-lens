@@ -45,8 +45,8 @@ export const createActiveTimer = ({ onThreshold, thresholdMs = ACTIVE_MS, isFocu
 
 const dayOf = iso => localDay(isoLocal(new Date(iso)));
 
-const gradedToday = (word, today) => Object.entries(word.queued ?? {}).some(([event, day]) => GRADES.has(event) && day === today)
-    || (word.confirmed && word.last_review && dayOf(word.last_review) === today);
+// From the item's own queue: last_review moves with today's weak passes and hovers too.
+const gradedToday = (word, today) => Object.entries(word.queued ?? {}).some(([event, day]) => GRADES.has(event) && day === today);
 
 const newToday = (word, today) => word.stability == null || ((word.reps ?? 0) <= 1 && dayOf(word.last_review) === today);
 
@@ -223,7 +223,7 @@ export const showReviewCard = (items, { settings = {}, onAnswer, onClose }) => {
     };
 
     const onKey = e => {
-        if (isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (isTyping(e.composedPath()[0]) || e.ctrlKey || e.metaKey || e.altKey) return;
         const action = { ' ': reveal, 1: () => grade('again'), 2: () => grade('good') }[e.key];
         if (!action) return;
         if (e.key === ' ' && revealed) return;

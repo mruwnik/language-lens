@@ -117,6 +117,7 @@ test('first sync joins existing server items, tags a different word, uploads the
     await store().recordEvents('ja', [
         { item: '方', event: 'recognized', ts: '2026-12-18T12:00:00+09:00' },
         { item: '私', event: 'asked', ts: '2026-12-18T12:01:00+09:00' },
+        { item: '私', event: 'good', ts: '2026-12-19T12:01:00+09:00', source: 'lens-review' },
     ]);
 
     const status = await sync.syncAll();
@@ -128,15 +129,15 @@ test('first sync joins existing server items, tags a different word, uploads the
     expect(pushed.filter(e => !e.event).map(e => [e.item, e.source, e.keys]).sort()).toEqual([
         ['方#ほう', 'lens', ['way']], ['私', 'lens', ['I']],
     ]);
-    expect(pushed.filter(e => e.event).map(e => [e.item, e.event, e.reading])).toEqual([
-        ['方#ほう', 'recognized', 'ほう'], ['私', 'asked', 'わたし'],
+    expect(pushed.filter(e => e.event).map(e => [e.item, e.event, e.reading, e.source])).toEqual([
+        ['方#ほう', 'recognized', 'ほう', 'lens'], ['私', 'asked', 'わたし', 'lens'], ['私', 'good', 'わたし', 'lens-review'],
     ]);
     expect(server.budget).toBe(3);
 
     expect(Object.keys(items()).sort()).toEqual(['方', '方#ほう', '猫', '私']);
     expect(items()['方']).toMatchObject({ keys: ['person'], reading: 'かた', synced: true, origin: 'server' });
     expect(items()['猫']).toMatchObject({ synced: true, viewCount: 4, stability: 2.3065, confirmed: true });
-    expect(items()['私']).toMatchObject({ synced: true, stability: 0.212 });
+    expect(items()['私']).toMatchObject({ synced: true, confirmed: true });
     expect(storage['outbox:ja']).toEqual([]);
     expect(storage.ja.sync).toMatchObject({ server: SERVER, deck: 'ja', cursor: server.seq, config: { new_allowed: 3 } });
 });
