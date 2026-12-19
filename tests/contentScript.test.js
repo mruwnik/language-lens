@@ -73,9 +73,10 @@ beforeEach(() => {
                 const port = {
                     sent: [],
                     onMessage: { addListener: fn => { port.deliver = fn; } },
-                    onDisconnect: { addListener: () => {} },
+                    onDisconnect: { addListener: fn => { port.drop = () => { port.closed = true; fn(); }; } },
                     disconnect: () => { port.closed = true; },
                     postMessage: msg => {
+                        if (port.closed) throw new Error('Attempting to use a disconnected port object');
                         port.sent.push(msg);
                         if (msg.type === 'REWRITE') reply(port, msg.payload);
                     },
@@ -183,6 +184,21 @@ test('fast scrolling requests only where it settles; leaving cancels', async () 
     await settle();
     expect(requestedTexts().filter(t => t.startsWith('Block 41'))).toHaveLength(2);
     expect(requestedTexts().filter(t => t.startsWith('Block 40'))).toHaveLength(1);
+});
+
+test('text whose request the background dropped is asked for again', async () => {
+    const answer = reply;
+    reply = () => {};
+    document.body.innerHTML = '<p>I eat.</p><p>We eat fish.</p>';
+    await start();
+    expect(requests()).toHaveLength(1);
+
+    reply = answer;
+    ports[0].drop();
+    await settle();
+    expect(requests()).toHaveLength(2);
+    expect(requests()[1].payload.sentences.map(s => s.text)).toEqual(['I eat.', 'We eat fish.']);
+    expect([...document.querySelectorAll('p')].map(visible)).toEqual(['I 食べる.', 'We 食べる 魚.']);
 });
 
 test('text that was rendered is not requested again when scrolled back to', async () => {
