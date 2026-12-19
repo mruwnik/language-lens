@@ -1,14 +1,9 @@
 const { execSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
-const { marked } = require('marked');
-const createDOMPurify = require('dompurify');
-const { JSDOM } = require('jsdom');
-require('dotenv').config();
 
-// Setup DOMPurify
-const window = new JSDOM('').window;
-const DOMPurify = createDOMPurify(window);
+const envPath = path.join(__dirname, '..', '.env');
+if (fs.existsSync(envPath)) process.loadEnvFile(envPath);
 
 // Check for dry run flag
 const isDryRun = process.argv.includes('--dry-run');
@@ -33,23 +28,11 @@ if (!fs.existsSync(amoListingPath)) {
     process.exit(1);
 }
 
-// Convert markdown to HTML and sanitize
-const listingContent = fs.readFileSync(amoListingPath, 'utf-8');
-const unsafeHtml = marked(listingContent, { 
-    gfm: true,
-    breaks: true,
-    mangle: false,
-    headerIds: false
-});
-const htmlContent = DOMPurify.sanitize(unsafeHtml, {
-    ALLOWED_TAGS: ['h1', 'h2', 'h3', 'p', 'ul', 'ol', 'li', 'strong', 'em', 'a', 'br'],
-    ALLOWED_ATTR: ['href']
-});
-
 // Create a temporary metadata file for web-ext
 const metadataPath = path.join(__dirname, '..', 'dist', 'metadata.json');
 const metadata = {
-    description: htmlContent
+    // AMO renders descriptions as Markdown; HTML would show up as literal text.
+    description: fs.readFileSync(amoListingPath, 'utf-8')
 };
 
 if (!fs.existsSync(path.dirname(metadataPath))) {
@@ -71,7 +54,6 @@ try {
         '--source-dir ./dist/build ' +
         `--artifacts-dir ${distDir} ` +
         `--channel ${isDryRun ? 'unlisted' : 'listed'} ` +
-        '--use-submission-api ' +
         `--api-key ${process.env.AMO_JWT_ISSUER} ` +
         `--api-secret ${process.env.AMO_JWT_SECRET} ` +
         `--amo-metadata ${metadataPath}`,
