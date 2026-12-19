@@ -1,7 +1,8 @@
 // LLM rewrite of sentences into validated segments:
 //   {t}                        English text
 //   {w, item, native, reading, note?} a vocabulary word (the item picked for the key), inflected
-//                              to fit; `note` explains grammar the form adds
+//                              to fit; `note` explains grammar the form adds. Validated ones
+//                              also get `c`, the index of the candidate replaced.
 //   {g}                        a target-language grammar element (only at grammar levels that allow it)
 //
 // `vocab` maps each English key to its items, most wanted first: [{item, native, ruby?, gloss?}].
@@ -9,7 +10,7 @@
 import { isKanji } from './textProcessing.js';
 
 // Part of every cache key: bump it when the prompt or validator changes what a rewrite means.
-export const PROMPT_VERSION = 9;
+export const PROMPT_VERSION = 10;
 
 const MIN_OVERLAP = 0.7;
 const MAX_FIELD_LENGTH = 60;
@@ -306,7 +307,7 @@ const validateSegments = (segments, sentence, level, vocab, lang) => {
     ]);
     // Where each candidate sits, in tokens, so a key that matched twice is assigned to the
     // occurrence the English written so far leads up to, not just the first one.
-    const unused = sentence.candidates.map(c => ({ ...c, at: tokens(sentence.text.slice(0, c.start)).length }));
+    const unused = sentence.candidates.map((c, index) => ({ ...c, index, at: tokens(sentence.text.slice(0, c.start)).length }));
     const out = [];
     const emitted = []; // English tokens in output order: written text and replaced surfaces
     let english = '';
@@ -345,7 +346,7 @@ const validateSegments = (segments, sentence, level, vocab, lang) => {
             const compared = adds(COMPARATIVE[lang], native, entry.native);
             if (compared) comparedForms++;
             const note = native !== entry.native && (cleanNote(seg.note) ?? (compared ? COMPARATIVE_NOTE : null));
-            out.push({ w: key, item: entry.item, native, reading, ...(note ? { note } : {}) });
+            out.push({ w: key, item: entry.item, native, reading, ...(note ? { note } : {}), c: unused[idx].index });
             emitted.push(...tokens(unused.splice(idx, 1)[0].surface).map(t => ({ t, written: false })));
             rendered.push(native);
         } else {

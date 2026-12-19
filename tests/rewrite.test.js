@@ -97,7 +97,7 @@ describe('prompt', () => {
             expect(prompt).toContain(`${s.id}: `);
             const parsed = parseRewrites(reply([{ id: s.id, segments: ex.segments }]), [s], 0, ex.vocab, 'ja');
             const ids = ex.segments.map(seg => (seg.w ? { ...seg, item: pickedId(seg, ex.vocab) } : seg));
-            expect(parsed[s.id]).toEqual(ids);
+            expect(parsed[s.id]).toMatchObject(ids);
         });
         expect(EXAMPLES.some(ex => ex.segments.some(seg => /ない$/.test(seg.native ?? '')))).toBe(true);
         // A form that adds grammar explains it; a dictionary form doesn't.
@@ -121,7 +121,7 @@ const pickedId = (seg, v) => v[seg.w].find(o => seg.item.startsWith(o.native)).i
 describe('parseRewrites', () => {
     test('accepts a valid rewrite and normalizes key casing', () => {
         const segments = good.map(s => (s.w === 'eat' ? { ...s, w: 'EAT' } : s));
-        expect(parseRewrites(reply([{ id: 's1', segments }]), [s1], 0, vocab)).toEqual({ s1: good });
+        expect(parseRewrites(reply([{ id: 's1', segments }]), [s1], 0, vocab)).toMatchObject({ s1: good });
     });
 
     test('keeps a sentence where the model replaced nothing', () => {
@@ -132,7 +132,7 @@ describe('parseRewrites', () => {
     test('tolerates a dropped article', () => {
         const s = { id: 's3', text: 'The cat sat on the mat.', candidates: [{ key: 'cat', start: 4, end: 7, surface: 'cat' }] };
         const segments = [{ w: 'cat', item: '猫 (ねこ)', native: '猫', reading: 'ねこ' }, { t: ' sat on the mat.' }];
-        expect(parseRewrites(reply([{ id: 's3', segments }]), [s], 0, vocab)).toEqual({ s3: [{ ...segments[0], item: '猫' }, segments[1]] });
+        expect(parseRewrites(reply([{ id: 's3', segments }]), [s], 0, vocab)).toMatchObject({ s3: [{ ...segments[0], item: '猫' }, segments[1]] });
     });
 
     const long = {
@@ -164,7 +164,9 @@ describe('parseRewrites', () => {
         ['a reading far longer than the entry\'s', { native: '食べた', reading: 'たべた evil.example' }, false],
     ])('w segment with %s: accepted %p', (_, form, accepted) => {
         const segments = [good[0], { w: 'eat', item: '食べる', ...form }, ...good.slice(2)];
-        expect(parseRewrites(reply([{ id: 's1', segments }]), [s1], 0, vocab)).toEqual(accepted ? { s1: segments } : {});
+        const parsed = parseRewrites(reply([{ id: 's1', segments }]), [s1], 0, vocab);
+        if (accepted) expect(parsed).toMatchObject({ s1: segments });
+        else expect(parsed).toEqual({});
     });
 
     describe('Japanese forms', () => {
@@ -252,7 +254,7 @@ describe('parseRewrites', () => {
 
         test('the segment names the item it used, and the form is checked against that item', () => {
             const parsed = parseRewrites(reply([{ id: 'x', segments: segs('回 (かい)', '三回', 'さんかい') }]), [timeSentence], 0, { time }, 'ja');
-            expect(parsed.x[1]).toEqual({ w: 'time', item: '回', native: '三回', reading: 'さんかい' });
+            expect(parsed.x[1]).toMatchObject({ w: 'time', item: '回', native: '三回', reading: 'さんかい' });
             expect(accepts(timeSentence, segs('時間 (じかん)', '三回', 'さんかい'), { time })).toBe(false);
             expect(accepts(timeSentence, segs('猫 (ねこ)', '猫', 'ねこ'), { time })).toBe(false);
         });
@@ -274,7 +276,7 @@ describe('parseRewrites', () => {
         const s = { id: 's5', text: 'We eat.', candidates: [{ key: 'eat', start: 3, end: 6, surface: 'eat' }] };
         const es = { eat: [{ item: 'comer', native: 'comer' }] };
         const segments = native => [{ t: 'We ' }, { w: 'eat', item: 'comer', native, reading: '' }, { t: '.' }];
-        expect(parseRewrites(reply([{ id: 's5', segments: segments('Comímos') }]), [s], 0, es)).toEqual({ s5: segments('Comímos') });
+        expect(parseRewrites(reply([{ id: 's5', segments: segments('Comímos') }]), [s], 0, es)).toMatchObject({ s5: segments('Comímos') });
         expect(parseRewrites(reply([{ id: 's5', segments: segments('cosas') }]), [s], 0, es)).toEqual({});
     });
 
@@ -293,14 +295,14 @@ describe('parseRewrites', () => {
         const s = { id: 's6', text: 'I ate.', candidates: [{ key: 'I', start: 0, end: 1, surface: 'I' }] };
         const segments = [{ w: 'I', item: entry, native, reading: '' }, { t: ' ate.' }];
         expect(parseRewrites(reply([{ id: 's6', segments }]), [s], 0, { I: [{ item: entry, native: entry }] }, lang))
-            .toEqual({ s6: [{ w: 'I', item: entry, native: entry, reading: '' }, { t: ' ate.' }] });
+            .toMatchObject({ s6: [{ w: 'I', item: entry, native: entry, reading: '' }, { t: ' ate.' }] });
     });
 
     test('inflections that happen to end like a particle are kept', () => {
         const s = { id: 's7', text: 'I drink.', candidates: [{ key: 'drink', start: 2, end: 7, surface: 'drink' }] };
         const segments = [{ t: 'I ' }, { w: 'drink', item: '飲む', native: '飲んで', reading: 'のんで' }, { t: '.' }];
         expect(parseRewrites(reply([{ id: 's7', segments }]), [s], 0, { drink: [word('飲む', 'のむ')] }, 'ja'))
-            .toEqual({ s7: segments });
+            .toMatchObject({ s7: segments });
     });
 
     test('a word that matched twice is the occurrence where the English around it puts it', () => {
@@ -311,7 +313,7 @@ describe('parseRewrites', () => {
         };
         const segments = [{ t: 'You can recycle the ' }, { w: 'can', item: '缶', native: '缶', reading: 'かん' }, { t: ' at the store.' }];
         expect(parseRewrites(reply([{ id: 's8', segments }]), [s], 0, { can: [word('缶', 'かん')] }, 'ja'))
-            .toEqual({ s8: segments });
+            .toMatchObject({ s8: segments });
     });
 
     describe('grammar notes', () => {
@@ -341,7 +343,13 @@ describe('parseRewrites', () => {
         const s = sentence('Japanese uses thousands of characters.', ['characters', 'character']);
         const segments = [{ t: 'Japanese uses thousands of ' }, { w: 'characters', item: '文字', native: '文字', reading: 'もじ' }, { t: '.' }];
         const parsed = parseRewrites(reply([{ id: 'x', segments }]), [s], 0, { character: [word('文字', 'もじ')] }, 'ja');
-        expect(parsed.x[1]).toEqual({ w: 'character', item: '文字', native: '文字', reading: 'もじ' });
+        expect(parsed.x[1]).toMatchObject({ w: 'character', item: '文字', native: '文字', reading: 'もじ' });
+    });
+
+    test('each word records the candidate it replaced, also for a key matched twice', () => {
+        const s = sentence('You can recycle the cans.', ['can', 'can'], ['cans', 'can']);
+        const segments = [{ t: 'You can recycle the ' }, { w: 'can', item: '缶', native: '缶', reading: 'かん' }, { t: '.' }];
+        expect(parseRewrites(reply([{ id: 'x', segments }]), [s], 0, { can: [word('缶', 'かん')] }, 'ja').x[1].c).toBe(1);
     });
 
     test('a sentence named twice in one reply is rejected', () => {
@@ -364,7 +372,7 @@ describe('parseRewrites', () => {
 
     test('ignores unknown ids and keeps other valid sentences', () => {
         const text = '```json\n' + reply([{ id: 'zz', segments: good }, { id: 's1', segments: good }]) + '\n```';
-        expect(parseRewrites(text, [s1, s2], 0, vocab)).toEqual({ s1: good });
+        expect(parseRewrites(text, [s1, s2], 0, vocab)).toMatchObject({ s1: good });
     });
 
     test.each(['not json', '{"sentences": 3}', ''])('unparseable output %p gives null', text => {

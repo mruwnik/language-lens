@@ -85,7 +85,7 @@ test('OpenWebUI works without an API key', async () => {
     loadLlmSettings.mockResolvedValue({ llmProvider: 'openwebui', llmModel: 'llama' });
     const s = sentence('s1');
     callLlm.mockResolvedValue(JSON.stringify({ sentences: [rewriteOf(s)] }));
-    expect((await run({ sentences: [s] })).rewrites.s1).toEqual(rewriteOf(s).segments);
+    expect((await run({ sentences: [s] })).rewrites.s1).toMatchObject(rewriteOf(s).segments);
 });
 
 test('valid rewrites are streamed and cached; omitted sentences fall back', async () => {
@@ -94,14 +94,14 @@ test('valid rewrites are streamed and cached; omitted sentences fall back', asyn
     callLlm.mockResolvedValue(JSON.stringify({ sentences: [rewriteOf(a)] }));
 
     const first = await run({ sentences: [a, b] });
-    expect(first.rewrites.s1).toEqual(rewriteOf(a).segments);
+    expect(first.rewrites.s1).toMatchObject(rewriteOf(a).segments);
     expect(first.rewrites.s2).toBeNull();
     expect(first.messages.at(-1)).toEqual({ type: 'TRANSLATION_COMPLETE' });
     expect(callLlm).toHaveBeenCalledTimes(1);
 
     callLlm.mockResolvedValue('{"sentences": []}');
     const second = await run({ sentences: [{ ...a, id: 'x' }] });
-    expect(second.rewrites.x).toEqual(rewriteOf(a).segments);
+    expect(second.rewrites.x).toMatchObject(rewriteOf(a).segments);
     expect(callLlm).toHaveBeenCalledTimes(1);
 });
 
@@ -133,7 +133,7 @@ test('a failing provider settles everything with local fallback, including concu
 
     // Failures are not cached.
     callLlm.mockResolvedValue(JSON.stringify({ sentences: [rewriteOf(s)] }));
-    expect((await run({ sentences: [s] })).rewrites.s1).toEqual(rewriteOf(s).segments);
+    expect((await run({ sentences: [s] })).rewrites.s1).toMatchObject(rewriteOf(s).segments);
 });
 
 test('failures are stored and badged until the next success', async () => {
@@ -169,7 +169,7 @@ test('a rate limit is retried when the provider says', async () => {
     await jest.advanceTimersByTimeAsync(4000);
     expect(callLlm).toHaveBeenCalledTimes(1);
     await jest.advanceTimersByTimeAsync(1000);
-    expect((await request).rewrites.s1).toEqual(rewriteOf(s).segments);
+    expect((await request).rewrites.s1).toMatchObject(rewriteOf(s).segments);
 });
 
 test('a rate limit longer than the cap is given up on, not retried early', async () => {
@@ -237,7 +237,7 @@ test('a batch whose owner left still runs for other tabs waiting on it', async (
     callLlm.mockResolvedValue(JSON.stringify({ sentences: [rewriteOf(s)] }));
     calls.forEach(c => c.release());
     await Promise.all([...busy.map(b => b.done), owner.done, other.done]);
-    expect(other.rewrites().other).toEqual(rewriteOf(s).segments);
+    expect(other.rewrites().other).toMatchObject(rewriteOf(s).segments);
 });
 
 test('an in-flight call nobody wants any more is aborted, and its sentences still settle', async () => {
@@ -253,7 +253,7 @@ test('an in-flight call nobody wants any more is aborted, and its sentences stil
     // Settled, so a later request for the same sentence asks again rather than waiting forever.
     const again = { ...s, id: 'again' };
     callLlm.mockResolvedValue(JSON.stringify({ sentences: [rewriteOf(again)] }));
-    expect((await run({ sentences: [again] })).rewrites.again).toEqual(rewriteOf(s).segments);
+    expect((await run({ sentences: [again] })).rewrites.again).toMatchObject(rewriteOf(s).segments);
 });
 
 test('a sentence asked for again while its aborted call winds down is asked anew', async () => {
@@ -267,7 +267,7 @@ test('a sentence asked for again while its aborted call winds down is asked anew
     await tick();
     owner.cancel();
     const again = await run({ sentences: [{ ...s, id: 'again' }] });
-    expect(again.rewrites.again).toEqual(rewriteOf(s).segments);
+    expect(again.rewrites.again).toMatchObject(rewriteOf(s).segments);
     await owner.done;
 });
 
@@ -338,7 +338,7 @@ test('a timed-out batch is retried once, split in half', async () => {
         ? timeout()
         : Promise.resolve(JSON.stringify({ sentences: [rewriteOf(prompt.includes('s1: ') ? a : b)] }))));
     const { rewrites } = await run({ sentences: [a, b] });
-    expect(rewrites).toEqual({ s1: rewriteOf(a).segments, s2: rewriteOf(b).segments });
+    expect(rewrites).toMatchObject({ s1: rewriteOf(a).segments, s2: rewriteOf(b).segments });
     expect(callLlm).toHaveBeenCalledTimes(3);
 
     callLlm.mockReset();
