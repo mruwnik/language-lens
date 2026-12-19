@@ -121,8 +121,25 @@ const ADDABLE = new Set(['a', 'an', 'the']);
 
 const isText = v => typeof v === 'string' && v.length <= MAX_FIELD_LENGTH;
 
+// "native" and "reading" are free LLM text that gets cached, so they must stay an inflection
+// of the entry: not much longer, and (for native) sharing the first half of its letters.
+// Inflection changes endings in most languages; irregular stems fall back to local replacement.
+const MAX_EXTRA_CHARS = 6;
+const letters = s => [...s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()];
+const notMuchLonger = (form, base) => [...form].length <= [...base].length + MAX_EXTRA_CHARS;
+const sharesStem = (form, base) => {
+    const [f, b] = [letters(form), letters(base)];
+    let shared = 0;
+    while (shared < b.length && f[shared] === b[shared]) shared++;
+    return shared >= Math.max(1, Math.ceil(b.length / 2));
+};
+const isInflectionOf = (seg, entry) =>
+    typeof entry?.native === 'string' && entry.native
+    && notMuchLonger(seg.native, entry.native) && sharesStem(seg.native, entry.native)
+    && (!seg.reading || notMuchLonger(seg.reading, entry.ruby || entry.native));
+
 /** Returns normalized segments, or null if the rewrite can't be trusted. */
-const validateSegments = (segments, sentence, level) => {
+const validateSegments = (segments, sentence, level, vocab) => {
     if (!Array.isArray(segments)) return null;
     const keyByLower = new Map(sentence.candidates.map(c => [c.key.toLowerCase(), c.key]));
     const unused = [...sentence.candidates];
@@ -141,7 +158,9 @@ const validateSegments = (segments, sentence, level) => {
             const key = keyByLower.get(seg.w.toLowerCase());
             const idx = unused.findIndex(c => c.key === key);
             if (idx < 0 || !isText(seg.native) || !seg.native.trim()) return null;
-            out.push({ w: key, native: seg.native, reading: isText(seg.reading) ? seg.reading : '' });
+            const reading = isText(seg.reading) ? seg.reading : '';
+            if (!isInflectionOf({ native: seg.native, reading }, Object.hasOwn(vocab, key) ? vocab[key] : null)) return null;
+            out.push({ w: key, native: seg.native, reading });
             used.push(...tokens(unused.splice(idx, 1)[0].surface));
         } else {
             return null;
@@ -169,7 +188,7 @@ const validateSegments = (segments, sentence, level) => {
  * Returns {sentenceId: segments} for the sentences whose rewrite passed validation,
  * or null if the reply is unusable. Missing sentences fall back to local replacement.
  */
-export const parseRewrites = (text, sentences, level) => {
+export const parseRewrites = (text, sentences, level, vocab) => {
     const data = extractJson(text ?? '');
     if (!Array.isArray(data?.sentences)) return null;
     const byId = new Map(sentences.map(s => [s.id, s]));
@@ -180,7 +199,7 @@ export const parseRewrites = (text, sentences, level) => {
         const sentence = byId.get(entry?.id);
         // Another sentence's text could have asked for a second answer to this one.
         if (!sentence || counts.get(entry.id) > 1) return;
-        const segments = validateSegments(entry.segments, sentence, level);
+        const segments = validateSegments(entry.segments, sentence, level, vocab);
         if (segments) result[sentence.id] = segments;
     });
     return result;

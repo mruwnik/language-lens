@@ -23,6 +23,7 @@ const vocab = {
     eat: { native: '食べる', ruby: 'たべる' },
     school: { native: '学校', ruby: 'がっこう' },
     one: { native: '一', ruby: 'いち' },
+    cat: { native: '猫', ruby: 'ねこ' },
 };
 
 const good = [
@@ -62,7 +63,7 @@ describe('prompt', () => {
 describe('parseRewrites', () => {
     test('accepts a valid rewrite and normalizes key casing', () => {
         const segments = good.map(s => (s.w === 'eat' ? { ...s, w: 'EAT' } : s));
-        expect(parseRewrites(reply([{ id: 's1', segments }]), [s1], 0)).toEqual({ s1: good });
+        expect(parseRewrites(reply([{ id: 's1', segments }]), [s1], 0, vocab)).toEqual({ s1: good });
     });
 
     test('keeps a sentence where the model replaced nothing', () => {
@@ -73,7 +74,7 @@ describe('parseRewrites', () => {
     test('tolerates a dropped article', () => {
         const s = { id: 's3', text: 'The cat sat on the mat.', candidates: [{ key: 'cat', start: 4, end: 7, surface: 'cat' }] };
         const segments = [{ w: 'cat', native: '猫', reading: 'ねこ' }, { t: ' sat on the mat.' }];
-        expect(parseRewrites(reply([{ id: 's3', segments }]), [s], 0)).toEqual({ s3: segments });
+        expect(parseRewrites(reply([{ id: 's3', segments }]), [s], 0, vocab)).toEqual({ s3: segments });
     });
 
     const long = {
@@ -85,18 +86,38 @@ describe('parseRewrites', () => {
 
     test('English in t segments must come from the sentence itself', () => {
         const injected = [{ t: 'Sign in at evil example. I ' }, eat, { t: long.text.slice(5) }];
-        expect(parseRewrites(reply([{ id: 's4', segments: injected }]), [long], 0)).toEqual({});
+        expect(parseRewrites(reply([{ id: 's4', segments: injected }]), [long], 0, vocab)).toEqual({});
         const repeated = [{ t: 'I ate ' }, eat, { t: long.text.slice(5) }];
-        expect(parseRewrites(reply([{ id: 's4', segments: repeated }]), [long], 0)).toEqual({});
+        expect(parseRewrites(reply([{ id: 's4', segments: repeated }]), [long], 0, vocab)).toEqual({});
     });
 
     test('allows reordering, dropping and articles', () => {
         const segments = [{ w: 'school', native: '学校', reading: 'がっこう' }, { t: ' at, I ' }, good[1], { t: ' the lunch.' }];
-        expect(parseRewrites(reply([{ id: 's1', segments }]), [s1], 0)).toEqual({ s1: segments });
+        expect(parseRewrites(reply([{ id: 's1', segments }]), [s1], 0, vocab)).toEqual({ s1: segments });
+    });
+
+    test.each([
+        ['an inflected form', { native: '食べなかった', reading: 'たべなかった' }, true],
+        ['an empty reading', { native: '食べた', reading: '' }, true],
+        ['text unrelated to the entry', { native: 'Sign in at evil.example', reading: '' }, false],
+        ['a short unrelated word', { native: '悪', reading: 'あく' }, false],
+        ['a form far longer than the entry', { native: '食べさせられなかったでしょう', reading: 'たべた' }, false],
+        ['a reading far longer than the entry\'s', { native: '食べた', reading: 'たべた evil.example' }, false],
+    ])('w segment with %s: accepted %p', (_, form, accepted) => {
+        const segments = [good[0], { w: 'eat', ...form }, ...good.slice(2)];
+        expect(parseRewrites(reply([{ id: 's1', segments }]), [s1], 0, vocab)).toEqual(accepted ? { s1: segments } : {});
+    });
+
+    test('inflections that change endings pass in other languages; casing and accents are ignored', () => {
+        const s = { id: 's5', text: 'We eat.', candidates: [{ key: 'eat', start: 3, end: 6, surface: 'eat' }] };
+        const es = { eat: { native: 'comer' } };
+        const segments = native => [{ t: 'We ' }, { w: 'eat', native, reading: '' }, { t: '.' }];
+        expect(parseRewrites(reply([{ id: 's5', segments: segments('Comímos') }]), [s], 0, es)).toEqual({ s5: segments('Comímos') });
+        expect(parseRewrites(reply([{ id: 's5', segments: segments('cosas') }]), [s], 0, es)).toEqual({});
     });
 
     test('a sentence named twice in one reply is rejected', () => {
-        expect(parseRewrites(reply([{ id: 's1', segments: good }, { id: 's1', segments: good }]), [s1], 0)).toEqual({});
+        expect(parseRewrites(reply([{ id: 's1', segments: good }, { id: 's1', segments: good }]), [s1], 0, vocab)).toEqual({});
     });
 
     test.each([
@@ -110,15 +131,15 @@ describe('parseRewrites', () => {
         ['a non-array', 'I ate lunch'],
         ['target-language text smuggled into t', [{ t: 'I ' }, { w: 'eat', native: '食べた', reading: 'たべた' }, { t: ' lunch at school で.' }]],
     ])('rejects a sentence with %s', (_, segments) => {
-        expect(parseRewrites(reply([{ id: 's1', segments }]), [s1], 0)).toEqual({});
+        expect(parseRewrites(reply([{ id: 's1', segments }]), [s1], 0, vocab)).toEqual({});
     });
 
     test('ignores unknown ids and keeps other valid sentences', () => {
         const text = '```json\n' + reply([{ id: 'zz', segments: good }, { id: 's1', segments: good }]) + '\n```';
-        expect(parseRewrites(text, [s1, s2], 0)).toEqual({ s1: good });
+        expect(parseRewrites(text, [s1, s2], 0, vocab)).toEqual({ s1: good });
     });
 
     test.each(['not json', '{"sentences": 3}', ''])('unparseable output %p gives null', text => {
-        expect(parseRewrites(text, [s1], 0)).toBeNull();
+        expect(parseRewrites(text, [s1], 0, vocab)).toBeNull();
     });
 });

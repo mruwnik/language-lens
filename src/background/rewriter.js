@@ -75,7 +75,7 @@ const rewriteBatch = async (batch, { vocab, lang, level, settings }) => {
     );
     if (!limit.allowed) throw new NonRetryableError(limit.reason);
     try {
-        return parseRewrites(await callLlm(settings, { system, prompt, schema: REWRITE_SCHEMA }), batch, level);
+        return parseRewrites(await callLlm(settings, { system, prompt, schema: REWRITE_SCHEMA }), batch, level, vocab);
     } finally {
         limit.release();
     }
