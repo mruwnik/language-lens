@@ -114,6 +114,15 @@ const flush = () => {
     if (items.length) request(items);
 };
 
+// A page that keeps making text would otherwise make paid calls without end.
+const SENTENCES_PER_MINUTE = 100;
+let sentAt = [];
+const allowance = () => {
+    const now = Date.now();
+    sentAt = sentAt.filter(t => now - t < 60000);
+    return SENTENCES_PER_MINUTE - sentAt.length;
+};
+
 const request = items => {
     const ownerOf = new Map(items.flatMap(([el, runs]) => runs.map(run => [run, el])));
     const { jobs, sentences } = planRuns(items.flatMap(([, runs]) => runs), matcher, rank);
@@ -123,6 +132,10 @@ const request = items => {
         if (!jobsOf.get(el).size) finished(el);
     });
     if (!sentences.length) return;
+    const sent = sentences.slice(0, Math.max(0, allowance()));
+    sent.forEach(() => sentAt.push(Date.now()));
+    // Over the allowance: null, the answer that means "replace locally".
+    const rewrites = Object.fromEntries(sentences.slice(sent.length).map(s => [s.id, null]));
 
     let port;
     try {
@@ -132,7 +145,6 @@ const request = items => {
         return;
     }
     ports.add(port);
-    const rewrites = {};
     const waiting = new Set(jobs);
     let connected = true;
     const close = () => {
@@ -171,9 +183,7 @@ const request = items => {
 
     // A run is rendered once, when all its sentences are answered, so offsets stay valid.
     // Its English stays until then: null answers (definite failures) get the local fallback.
-    port.onMessage.addListener(message => {
-        if (message.type !== 'PARTIAL_RESULT') return;
-        Object.assign(rewrites, message.rewrites);
+    const renderAnswered = () => {
         const ctx = renderContext();
         [...waiting].forEach(job => {
             if (!job.parts.every(p => p.id in rewrites)) return;
@@ -183,6 +193,11 @@ const request = items => {
             else releaseText(unchanged);
             jobDone(job);
         });
+    };
+    port.onMessage.addListener(message => {
+        if (message.type !== 'PARTIAL_RESULT') return;
+        Object.assign(rewrites, message.rewrites);
+        renderAnswered();
     });
     // Unanswered text (the background restarted) goes back to being watched, to be asked again.
     port.onDisconnect.addListener(() => {
@@ -197,16 +212,19 @@ const request = items => {
     });
 
     const visibleIds = new Set(jobs.filter(job => inViewport(ownerOf.get(job.run))).flatMap(job => job.parts.map(p => p.id)));
-    const keys = new Set(sentences.flatMap(s => s.candidates.map(c => c.key)));
-    port.postMessage({
-        type: 'REWRITE',
-        payload: {
-            sentences: sentences.map(s => ({ ...s, visible: visibleIds.has(s.id) })),
-            vocab: Object.fromEntries([...keys].map(k => [k, vocab.options[k]])),
-            lang: vocab.lang,
-            grammarLevel: vocab.settings.grammarLevel ?? 0,
-        },
-    });
+    const keys = new Set(sent.flatMap(s => s.candidates.map(c => c.key)));
+    if (sent.length) {
+        port.postMessage({
+            type: 'REWRITE',
+            payload: {
+                sentences: sent.map(s => ({ ...s, visible: visibleIds.has(s.id) })),
+                vocab: Object.fromEntries([...keys].map(k => [k, vocab.options[k]])),
+                lang: vocab.lang,
+                grammarLevel: vocab.settings.grammarLevel ?? 0,
+            },
+        });
+    }
+    if (sent.length < sentences.length) renderAnswered();
 };
 
 /** Items whose furigana alone changed, or null when anything else did (matching, words, settings). */
