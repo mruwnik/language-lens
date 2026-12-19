@@ -1,0 +1,82 @@
+import { splitSentences, buildMatcher } from '../src/lib/textProcessing.js';
+import { japaneseDictionary } from '../src/lib/defaultDictionaries.js';
+
+describe('splitSentences', () => {
+    test('returns trimmed sentences with offsets into the original text', () => {
+        const text = '  Hello there. How are you?  Fine!';
+        const sentences = splitSentences(text);
+        expect(sentences.map(s => s.text)).toEqual(['Hello there.', 'How are you?', 'Fine!']);
+        sentences.forEach(s => expect(text.slice(s.start, s.end)).toBe(s.text));
+    });
+
+    test('splits on Japanese punctuation and keeps trailing text', () => {
+        expect(splitSentences('猫です。 dogs are here').map(s => s.text))
+            .toEqual(['猫です。', 'dogs are here']);
+    });
+
+    test('handles empty and non-string input', () => {
+        expect(splitSentences('   ')).toEqual([]);
+        expect(splitSentences(undefined)).toEqual([]);
+    });
+});
+
+describe('buildMatcher', () => {
+    const keysIn = (matcher, text) => matcher(text).map(m => [m.key, m.surface]);
+
+    test.each([
+        ['cat', 'The cats sat.', [['cat', 'cats']]],
+        ['box', 'Two boxes.', [['box', 'boxes']]],
+        ['city', 'Big cities.', [['city', 'cities']]],
+        ['walk', 'She walked and was walking.', [['walk', 'walked'], ['walk', 'walking']]],
+        ['stop', 'It stopped stopping.', [['stop', 'stopped'], ['stop', 'stopping']]],
+        ['make', 'Making things.', [['make', 'Making']]],
+        ['big', 'A bigger, the biggest.', [['big', 'bigger'], ['big', 'biggest']]],
+        ['happy', 'Happier now.', [['happy', 'Happier']]],
+        ['eat', 'He ate; they have eaten; eating.', [['eat', 'ate'], ['eat', 'eaten'], ['eat', 'eating']]],
+        ['go', 'She goes, went, is going.', [['go', 'goes'], ['go', 'went'], ['go', 'going']]],
+        ['write', 'He wrote what was written.', [['write', 'wrote'], ['write', 'written']]],
+        ['person', 'Many people.', [['person', 'people']]],
+    ])('%s matches inflections in %p', (key, text, expected) => {
+        expect(keysIn(buildMatcher([key]), text)).toEqual(expected);
+    });
+
+    test('respects word boundaries', () => {
+        expect(buildMatcher(['cat'])('category concatenate scat')).toEqual([]);
+        expect(keysIn(buildMatcher(['cat']), "the cat's toy")).toEqual([['cat', 'cat']]);
+        expect(keysIn(buildMatcher(['I', 'you', 'cat']), "I'm sure you’re right about the cat's toy"))
+            .toEqual([['cat', 'cat']]);
+    });
+
+    test('closed-class and short words are not inflected', () => {
+        const matcher = buildMatcher(Object.keys(japaneseDictionary.words));
+        const text = 'This is her shed by the seed and a wed west. News heeded.';
+        expect(matcher(text)).toEqual([]);
+    });
+
+    test('returns original key casing and offsets', () => {
+        const text = 'Yes, I see.';
+        const matches = buildMatcher(['I', 'see', 'yes'])(text);
+        expect(matches).toEqual([
+            { key: 'yes', start: 0, end: 3, surface: 'Yes' },
+            { key: 'I', start: 5, end: 6, surface: 'I' },
+            { key: 'see', start: 7, end: 10, surface: 'see' },
+        ]);
+    });
+
+    test('prefers the longest multi-word entry and tolerates whitespace', () => {
+        const matcher = buildMatcher(['ice', 'ice cream', 'cream']);
+        expect(keysIn(matcher, 'Two ice\n creams and ice.')).toEqual([
+            ['ice cream', 'ice\n creams'],
+            ['ice', 'ice'],
+        ]);
+    });
+
+    test('an exact key wins over another key\'s inflection', () => {
+        const matcher = buildMatcher(['see', 'saw']);
+        expect(keysIn(matcher, 'I saw a saw.')).toEqual([['saw', 'saw'], ['saw', 'saw']]);
+    });
+
+    test('empty vocabulary matches nothing', () => {
+        expect(buildMatcher([])('anything')).toEqual([]);
+    });
+});

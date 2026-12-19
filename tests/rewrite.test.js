@@ -1,0 +1,98 @@
+import {
+    buildRewritePrompt,
+    rewriteSystemPrompt,
+    parseRewrites,
+    effectiveGrammarLevel,
+    REWRITE_SCHEMA,
+} from '../src/lib/rewrite.js';
+
+const s1 = {
+    id: 's1',
+    text: 'I ate lunch at school.',
+    candidates: [
+        { key: 'eat', start: 2, end: 5, surface: 'ate' },
+        { key: 'school', start: 15, end: 21, surface: 'school' },
+    ],
+};
+const s2 = {
+    id: 's2',
+    text: 'No one came.',
+    candidates: [{ key: 'one', start: 3, end: 6, surface: 'one' }],
+};
+const vocab = {
+    eat: { native: '食べる', ruby: 'たべる' },
+    school: { native: '学校', ruby: 'がっこう' },
+    one: { native: '一', ruby: 'いち' },
+};
+
+const good = [
+    { t: 'I ' },
+    { w: 'eat', native: '食べた', reading: 'たべた' },
+    { t: ' lunch at ' },
+    { w: 'school', native: '学校', reading: 'がっこう' },
+    { t: '.' },
+];
+const reply = sentences => JSON.stringify({ sentences });
+
+describe('prompt', () => {
+    test('marks candidates, lists meanings and target language', () => {
+        const prompt = buildRewritePrompt([s1, s2], vocab, 'ja');
+        expect(prompt).toContain('Target language: ja');
+        expect(prompt).toContain('s1: I {0:ate|eat} lunch at {1:school|school}.');
+        expect(prompt).toContain('eat = 食べる (たべる)');
+        expect(prompt).toContain('one = 一 (いち)');
+    });
+
+    test('level 0 forbids grammar segments; unknown levels fall back to 0', () => {
+        expect(rewriteSystemPrompt(0)).toMatch(/Do not use "g" segments/);
+        expect(effectiveGrammarLevel(0)).toBe(0);
+        expect(effectiveGrammarLevel(undefined)).toBe(0);
+        expect(effectiveGrammarLevel(7)).toBe(0);
+        expect(rewriteSystemPrompt(7)).toBe(rewriteSystemPrompt(0));
+    });
+
+    test('schema has closed objects for every segment kind', () => {
+        const kinds = REWRITE_SCHEMA.properties.sentences.items.properties.segments.items.anyOf;
+        expect(kinds.map(k => k.required)).toEqual([['t'], ['w', 'native', 'reading'], ['g']]);
+        kinds.forEach(k => expect(k.additionalProperties).toBe(false));
+    });
+});
+
+describe('parseRewrites', () => {
+    test('accepts a valid rewrite and normalizes key casing', () => {
+        const segments = good.map(s => (s.w === 'eat' ? { ...s, w: 'EAT' } : s));
+        expect(parseRewrites(reply([{ id: 's1', segments }]), [s1], 0)).toEqual({ s1: good });
+    });
+
+    test('keeps a sentence where the model replaced nothing', () => {
+        const parsed = parseRewrites(reply([{ id: 's2', segments: [{ t: 'No one came.' }] }]), [s2], 0);
+        expect(parsed).toEqual({ s2: [{ t: 'No one came.' }] });
+    });
+
+    test('tolerates a dropped article', () => {
+        const s = { id: 's3', text: 'The cat sat on the mat.', candidates: [{ key: 'cat', start: 4, end: 7, surface: 'cat' }] };
+        const segments = [{ w: 'cat', native: '猫', reading: 'ねこ' }, { t: ' sat on the mat.' }];
+        expect(parseRewrites(reply([{ id: 's3', segments }]), [s], 0)).toEqual({ s3: segments });
+    });
+
+    test.each([
+        ['a word that is not a candidate', [{ t: 'I ' }, { w: 'drink', native: '飲んだ', reading: 'のんだ' }, { t: ' lunch at school.' }]],
+        ['a grammar segment at level 0', [...good.slice(0, 3), { g: 'で' }, ...good.slice(3)]],
+        ['drifted English', [{ t: 'Totally different words here ' }, { w: 'eat', native: '食べた', reading: 'たべた' }]],
+        ['HTML-ish or unknown fields', [{ html: '<b>x</b>' }]],
+        ['a word without native text', [{ t: 'I ' }, { w: 'eat', native: '', reading: '' }, { t: ' lunch at school.' }]],
+        ['a non-array', 'I ate lunch'],
+        ['target-language text smuggled into t', [{ t: 'I ' }, { w: 'eat', native: '食べた', reading: 'たべた' }, { t: ' lunch at school で.' }]],
+    ])('rejects a sentence with %s', (_, segments) => {
+        expect(parseRewrites(reply([{ id: 's1', segments }]), [s1], 0)).toEqual({});
+    });
+
+    test('ignores unknown ids and keeps other valid sentences', () => {
+        const text = '```json\n' + reply([{ id: 'zz', segments: good }, { id: 's1', segments: good }]) + '\n```';
+        expect(parseRewrites(text, [s1, s2], 0)).toEqual({ s1: good });
+    });
+
+    test.each(['not json', '{"sentences": 3}', ''])('unparseable output %p gives null', text => {
+        expect(parseRewrites(text, [s1], 0)).toBeNull();
+    });
+});

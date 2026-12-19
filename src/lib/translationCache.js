@@ -1,122 +1,90 @@
 import { debounce } from './utils.js';
 
-// Cache configuration
-export const CACHE_MAX_SIZE = 1000; // Maximum number of translations to store
-export const CACHE_EXPIRY_DAYS = 5;
-export const CACHE_EXPIRY_MS = CACHE_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+export const CACHE_MAX_SIZE = 1000;
+export const CACHE_EXPIRY_MS = 5 * 24 * 60 * 60 * 1000;
 
-
-// Hashing
-export const makeHash = str => {
-    if (typeof str !== 'string') return '0';
-    
+const makeHash = str => {
     let hash = 0;
     for (let i = 0; i < str.length; i++) {
         hash = ((hash << 5) - hash) + str.charCodeAt(i);
         hash |= 0;
     }
-    return hash.toString();
+    return hash.toString(36);
 };
 
-export const makeTranslationCacheKey = (text, words) => {
-    if (!text || !Array.isArray(words)) return '';
-    
-    const wordKey = words.map(w => w?.en?.toLowerCase()).filter(Boolean).sort().join(',');
-    return `${makeHash(text)}:${makeHash(wordKey)}`;
+/**
+ * Key for the LLM's rewrite of one sentence. Display variants are not part of it (rendering
+ * is local), but each entry's translation is, so editing a word doesn't serve stale rewrites.
+ */
+export const rewriteKey = (text, candidates, grammarLevel, vocab = {}) => {
+    const sig = candidates
+        .map(c => `${c.key.toLowerCase()}@${c.start}=${vocab[c.key]?.native ?? ''}`)
+        .sort()
+        .join(',');
+    return `${makeHash(text)}:${makeHash(sig)}:${grammarLevel}`;
 };
 
-let translationCache = {};
+let cache = {};
+const pending = new Map();
 
 export async function loadCache() {
-  try {
-    const data = await browser.storage.local.get('translationCache');
-    if (!data.translationCache) {
-      translationCache = {};
-      return;
+    try {
+        const { translationCache } = await browser.storage.local.get('translationCache');
+        cache = translationCache ?? {};
+        cleanupCache();
+    } catch (err) {
+        console.error('Failed to load rewrite cache:', err);
+        cache = {};
     }
-
-    translationCache = data.translationCache;
-    await cleanupCache();
-  } catch (err) {
-    console.error('Failed to load translation cache:', err);
-    translationCache = {};
-  }
 }
 
-// Save cache to storage (debounced)
 export const saveCache = debounce(async () => {
-  try {
-    await browser.storage.local.set({ translationCache });
-  } catch (err) {
-    console.error('Failed to save translation cache:', err);
-  }
+    try {
+        await browser.storage.local.set({ translationCache: cache });
+    } catch (err) {
+        console.error('Failed to save rewrite cache:', err);
+    }
 }, 1000);
 
-export const cleanupCache = async () => {
-  const now = Date.now();
-  
-  // First filter out expired entries
-  const validEntries = Object.entries(translationCache)
-    .filter(([_, entry]) => now - entry.timestamp < CACHE_EXPIRY_MS)
-    .sort((a, b) => b[1].timestamp - a[1].timestamp);
+const isValid = (entry, now) =>
+    Array.isArray(entry?.segments) && now - entry.timestamp < CACHE_EXPIRY_MS;
 
-  // Then trim to max size if needed
-  const finalEntries = validEntries.slice(0, CACHE_MAX_SIZE);
-  
-  // Only update and save if we removed any entries
-  if (finalEntries.length < Object.keys(translationCache).length) {
-    translationCache = Object.fromEntries(finalEntries);
-    await saveCache();
-  }
-} 
-
-export const getCachedTranslation = (text, relevantWords) => {
-    const cacheKey = makeTranslationCacheKey(text, relevantWords)
+export const cleanupCache = () => {
     const now = Date.now();
-    const cached = translationCache[cacheKey];
-    return cached && now - cached.timestamp < CACHE_EXPIRY_MS ? cached.text : null;
-}
-
-// Track pending translation requests
-const pendingTranslations = new Map();
-
-export const getPendingTranslation = (text, relevantWords) => {
-  const cacheKey = makeTranslationCacheKey(text, relevantWords);
-  return pendingTranslations.get(cacheKey);
+    const entries = Object.entries(cache)
+        .filter(([, entry]) => isValid(entry, now))
+        .sort((a, b) => b[1].timestamp - a[1].timestamp)
+        .slice(0, CACHE_MAX_SIZE);
+    if (entries.length < Object.keys(cache).length) {
+        cache = Object.fromEntries(entries);
+        saveCache();
+    }
 };
 
-export const setPendingTranslation = (text, relevantWords) => {
-  const cacheKey = makeTranslationCacheKey(text, relevantWords);
-  let resolve, reject;
-  const promise = new Promise((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  pendingTranslations.set(cacheKey, { promise, resolve, reject });
-  return promise;
+export const getRewrite = key => (isValid(cache[key], Date.now()) ? cache[key].segments : null);
+
+export const setRewrite = (key, segments) => {
+    cache[key] = { segments, timestamp: Date.now() };
+    if (Object.keys(cache).length > CACHE_MAX_SIZE) cleanupCache();
+    saveCache();
+    settlePending(key, segments);
 };
 
-export const resolvePendingTranslation = (text, relevantWords, translation) => {
-  const cacheKey = makeTranslationCacheKey(text, relevantWords);
-  const pending = pendingTranslations.get(cacheKey);
-  if (pending) {
-    pending.resolve(translation);
-    pendingTranslations.delete(cacheKey);
-  }
+/** Returns true if the caller now owns the request for `key` and must settle it. */
+export const claimPending = key => {
+    if (pending.has(key)) return false;
+    let resolve;
+    const promise = new Promise(res => { resolve = res; });
+    pending.set(key, { promise, resolve });
+    return true;
 };
 
-export const rejectPendingTranslation = (text, relevantWords, error) => {
-  const cacheKey = makeTranslationCacheKey(text, relevantWords);
-  const pending = pendingTranslations.get(cacheKey);
-  if (pending) {
-    pending.reject(error);
-    pendingTranslations.delete(cacheKey);
-  }
-};
+export const getPending = key => pending.get(key)?.promise;
 
-export const setCacheEntry = (text, relevantWords, translation) => {
-  const timestamp = Date.now();
-  const cacheKey = makeTranslationCacheKey(text, relevantWords);
-  translationCache[cacheKey] = { text: translation, timestamp };
-  resolvePendingTranslation(text, relevantWords, translation);
-}
+/** `segments` of null means "no LLM rewrite, replace locally". */
+export const settlePending = (key, segments) => {
+    const entry = pending.get(key);
+    if (!entry) return;
+    pending.delete(key);
+    entry.resolve(segments);
+};

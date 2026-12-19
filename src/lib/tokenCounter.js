@@ -20,8 +20,7 @@ export function getDateKey() {
  * Get the first day of the current month in YYYY-MM-DD format
  */
 export function getMonthStartKey() {
-  const date = new Date();
-  return new Date(date.getFullYear(), date.getMonth(), 1).toISOString().split('T')[0];
+  return `${getDateKey().slice(0, 7)}-01`;
 }
 
 /**
@@ -35,7 +34,16 @@ export async function loadTokenCounts() {
 /**
  * Update token counts for a model
  */
-export async function updateTokenCount(model, inputTokens, outputTokens) {
+// Parallel batches would otherwise interleave get/set and lose counts.
+let updateQueue = Promise.resolve();
+
+export function updateTokenCount(model, inputTokens, outputTokens) {
+  const update = updateQueue.then(() => applyTokenCount(model, inputTokens, outputTokens));
+  updateQueue = update.catch(() => {});
+  return update;
+}
+
+async function applyTokenCount(model, inputTokens, outputTokens) {
   const counts = await loadTokenCounts();
   const dateKey = getDateKey();
   

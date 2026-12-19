@@ -1,0 +1,181 @@
+// LLM rewrite of sentences into validated segments:
+//   {t}                  English text
+//   {w, native, reading} a vocabulary word, inflected to fit
+//   {g}                  a target-language grammar element (only at grammar levels that allow it)
+
+const MIN_SIMILARITY = 0.7;
+const MAX_FIELD_LENGTH = 60;
+
+// ---- Grammar levels -------------------------------------------------------------------------
+// Each level adds instructions to the system prompt. Levels 1+ are not designed yet; define
+// them here (with `allowsGrammar: true` where "g" segments are wanted) once agreed.
+const GRAMMAR_LEVELS = {
+    0: {
+        allowsGrammar: false,
+        rules: `Do not use "g" segments. Keep the English word order. You may adjust the English slightly around a replaced word so it reads naturally, for example dropping an article or auxiliary verb that the inflected target word already expresses, but otherwise copy the sentence as written.`,
+    },
+};
+// ---------------------------------------------------------------------------------------------
+
+export const effectiveGrammarLevel = level => (level in GRAMMAR_LEVELS ? level : 0);
+
+const allowsGrammar = level => GRAMMAR_LEVELS[effectiveGrammarLevel(level)].allowsGrammar;
+
+export const rewriteSystemPrompt = level => `You help a language-learning browser extension that mixes a learner's vocabulary into English web pages.
+
+In each sentence, a simple matcher has marked candidate words as {index:text|entry}, where entry is the vocabulary word it matched. Rewrite each sentence as a list of segments:
+- {"t": "..."}: English text from the sentence.
+- {"w": "entry", "native": "...", "reading": "..."}: a vocabulary word. "w" must be the entry of one of that sentence's candidates. Inflect "native" to fit the sentence (for example past or progressive form) and give its reading in "reading" (kana for Japanese; an empty string if the language has no separate reading).
+- {"g": "..."}: a target-language grammar element such as a particle.
+
+Only replace a candidate when it carries the vocabulary entry's meaning. Leave it as English text when it is used in another sense, is part of a fixed phrase with a different meaning, or is part of a name, title, code or abbreviation. Keep spacing and punctuation.
+
+${GRAMMAR_LEVELS[effectiveGrammarLevel(level)].rules}
+
+Examples (Japanese):
+Vocabulary: eat = 食べる (たべる), school = 学校 (がっこう)
+s1: I {0:ate|eat} lunch at {1:school|school}.
+{"id": "s1", "segments": [{"t": "I "}, {"w": "eat", "native": "食べた", "reading": "たべた"}, {"t": " lunch at "}, {"w": "school", "native": "学校", "reading": "がっこう"}, {"t": "."}]}
+
+Vocabulary: one = 一 (いち)
+s2: No {0:one|one} came.
+{"id": "s2", "segments": [{"t": "No one came."}]}
+("No one" means nobody, not the number.)
+
+Vocabulary: can = 缶 (かん)
+s3: You {0:can|can} recycle the {1:can|can}.
+{"id": "s3", "segments": [{"t": "You can recycle the "}, {"w": "can", "native": "缶", "reading": "かん"}, {"t": "."}]}
+(The first "can" is the verb; the entry is the container.)
+
+Answer with JSON only, covering every sentence id: {"sentences": [{"id": "s1", "segments": [...]}]}`;
+
+const closed = (properties) => ({
+    type: 'object',
+    properties: Object.fromEntries(properties.map(p => [p, { type: 'string' }])),
+    required: properties,
+    additionalProperties: false,
+});
+
+export const REWRITE_SCHEMA = {
+    type: 'object',
+    properties: {
+        sentences: {
+            type: 'array',
+            items: {
+                type: 'object',
+                properties: {
+                    id: { type: 'string' },
+                    segments: {
+                        type: 'array',
+                        items: { anyOf: [closed(['t']), closed(['w', 'native', 'reading']), closed(['g'])] },
+                    },
+                },
+                required: ['id', 'segments'],
+                additionalProperties: false,
+            },
+        },
+    },
+    required: ['sentences'],
+    additionalProperties: false,
+};
+
+const markCandidates = ({ text, candidates }) => {
+    let out = '';
+    let pos = 0;
+    candidates.forEach((c, i) => {
+        out += text.slice(pos, c.start) + `{${i}:${c.surface}|${c.key}}`;
+        pos = c.end;
+    });
+    return out + text.slice(pos);
+};
+
+/** `sentences`: [{id, text, candidates: [{key, start, end, surface}]}], candidates in text order. */
+export const buildRewritePrompt = (sentences, vocab, lang) => {
+    const keys = [...new Set(sentences.flatMap(s => s.candidates.map(c => c.key)))];
+    const vocabList = keys
+        .map(key => {
+            const { native = '', ruby } = vocab[key] ?? {};
+            return `${key} = ${native}${ruby && ruby !== native ? ` (${ruby})` : ''}`;
+        })
+        .join('\n');
+    const lines = sentences.map(s => `${s.id}: ${markCandidates(s)}`).join('\n');
+    return `Target language: ${lang}\n\nVocabulary:\n${vocabList}\n\nSentences:\n${lines}`;
+};
+
+const extractJson = text => {
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start < 0 || end < start) return null;
+    try {
+        return JSON.parse(text.slice(start, end + 1));
+    } catch {
+        return null;
+    }
+};
+
+const tokens = text => text.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
+
+const similarity = (a, b) => {
+    if (!a.length && !b.length) return 1;
+    let prev = new Array(b.length + 1).fill(0);
+    for (const x of a) {
+        const row = [0];
+        b.forEach((y, j) => row.push(x === y ? prev[j] + 1 : Math.max(prev[j + 1], row[j])));
+        prev = row;
+    }
+    return (2 * prev[b.length]) / (a.length + b.length);
+};
+
+const isText = v => typeof v === 'string' && v.length <= MAX_FIELD_LENGTH;
+
+// "t" is page English; non-ASCII letters it adds would be untracked target-language text.
+const introducesForeignLetters = (t, original) =>
+    [...t].some(ch => ch > '\x7f' && /\p{L}/u.test(ch) && !original.includes(ch));
+
+/** Returns normalized segments, or null if the rewrite can't be trusted. */
+const validateSegments = (segments, sentence, level) => {
+    if (!Array.isArray(segments)) return null;
+    const keyByLower = new Map(sentence.candidates.map(c => [c.key.toLowerCase(), c.key]));
+    const unusedSurfaces = sentence.candidates.map(c => ({ ...c }));
+    const out = [];
+    let reconstructed = '';
+
+    for (const seg of segments) {
+        const fields = seg && typeof seg === 'object' ? Object.keys(seg) : [];
+        if (fields.length === 1 && typeof seg.t === 'string') {
+            if (introducesForeignLetters(seg.t, sentence.text)) return null;
+            out.push({ t: seg.t });
+            reconstructed += seg.t;
+        } else if (fields.length === 1 && isText(seg.g) && seg.g && allowsGrammar(level)) {
+            out.push({ g: seg.g });
+        } else if (typeof seg?.w === 'string' && fields.every(f => ['w', 'native', 'reading'].includes(f))) {
+            const key = keyByLower.get(seg.w.toLowerCase());
+            if (!key || !isText(seg.native) || !seg.native.trim()) return null;
+            const reading = isText(seg.reading) ? seg.reading : '';
+            out.push({ w: key, native: seg.native, reading });
+            const idx = unusedSurfaces.findIndex(c => c.key === key);
+            reconstructed += idx >= 0 ? unusedSurfaces.splice(idx, 1)[0].surface : key;
+        } else {
+            return null;
+        }
+    }
+    return similarity(tokens(reconstructed), tokens(sentence.text)) >= MIN_SIMILARITY ? out : null;
+};
+
+/**
+ * Returns {sentenceId: segments} for the sentences whose rewrite passed validation,
+ * or null if the reply is unusable. Missing sentences fall back to local replacement.
+ */
+export const parseRewrites = (text, sentences, level) => {
+    const data = extractJson(text ?? '');
+    if (!Array.isArray(data?.sentences)) return null;
+    const byId = new Map(sentences.map(s => [s.id, s]));
+    const result = {};
+    data.sentences.forEach(entry => {
+        const sentence = byId.get(entry?.id);
+        if (!sentence) return;
+        const segments = validateSegments(entry.segments, sentence, level);
+        if (segments) result[sentence.id] = segments;
+    });
+    return result;
+};

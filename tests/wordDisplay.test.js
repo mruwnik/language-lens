@@ -1,4 +1,4 @@
-import { getDisplayText, formatTooltip } from '../src/lib/wordDisplay.js';
+import { getDisplayText, getDisplayParts, formatTooltip } from '../src/lib/wordDisplay.js';
 
 describe('getDisplayText', () => {
     test.each([
@@ -58,4 +58,15 @@ describe('formatTooltip', () => {
         ]
     ])('formatTooltip(%p, %p) => %p', (wordData, lang, expected) =>
         expect(formatTooltip(wordData, lang)).toBe(expected));
-}); 
+});
+
+describe('getDisplayParts', () => {
+    test.each([
+        [{ native: '漢字', ruby: 'かんじ', useKanji: true }, {}, { text: '漢字' }],
+        [{ native: '漢字', ruby: 'かんじ' }, {}, { base: '漢字', reading: 'かんじ' }],
+        [{ native: '漢字', ruby: 'かんじ' }, { showKanji: false }, { text: 'かんじ' }],
+        [{ native: '漢字', ruby: 'かんじ', kanjiViewCounts: { 漢: 5, 字: 5 } }, { minKanjiViews: 5 }, { text: '漢字' }],
+        [{ native: 'gato' }, {}, { text: 'gato' }],
+    ])('getDisplayParts(%p, %p) => %p', (word, settings, expected) =>
+        expect(getDisplayParts(word, settings)).toEqual(expected));
+});

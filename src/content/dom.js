@@ -1,152 +1,154 @@
-import { SPEAKER_ICON } from './styles.js';
-import { isVisible } from './utils.js';
-import { speakWord } from '../lib/wordDisplay.js';
-import { splitIntoSentences, createSentencePairs, extractWords } from '../lib/textProcessing.js';
-// Keep track of which nodes we've already processed
-export const processedNodes = new Set();
+// Everything inserted into pages is built with DOM APIs and textContent: page text and LLM
+// output are untrusted.
+import { SPEAKER_ICON_PATH } from './styles.js';
+import { isVisible } from '../lib/utils.js';
+import { getDisplayParts } from '../lib/wordDisplay.js';
 
+const CONTAINER = 'language-lens-container';
+const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'INPUT', 'SELECT', 'OPTION', 'CODE', 'PRE', 'KBD', 'SAMP']);
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
-export const translationPopup = (state, text, translations) => {
-    // Create tooltip content
-    const tooltip = document.createElement('div');
-    tooltip.className = 'language-lens-tooltip';
-    
-    // Show original text first
-    const originalSection = document.createElement('div');
-    originalSection.className = 'language-lens-tooltip-original';
-    originalSection.textContent = text;
-    tooltip.appendChild(originalSection);
+let processed = new WeakSet();
+const originals = new WeakMap();
 
-    // Add separator
-    const separator = document.createElement('div');
-    separator.className = 'language-lens-tooltip-separator';
-    tooltip.appendChild(separator);
-
-    // Add translations list
-    const translationsList = document.createElement('div');
-    translationsList.className = 'language-lens-tooltip-translations';
-    
-    // Only show translations that are different from their reading
-    translations.forEach(({original, native, ruby}) => {
-        const translationItem = document.createElement('div');
-        translationItem.className = 'language-lens-translation-item';
-        const item = ruby ? `<ruby>${native}<rt>${ruby}</rt></ruby>` : native;
-        translationItem.innerHTML = `
-            <span class="language-lens-translation-text">${original}</span>
-            <span class="language-lens-translation-reading">${item}</span>
-            <span class="language-lens-speak-icon" data-text="${native}">
-            ${SPEAKER_ICON}
-            </span>
-        `;
-        translationsList.appendChild(translationItem);
-    });
-    
-    tooltip.appendChild(translationsList);
-    
-    // Click handler for speaker icons
-    tooltip.addEventListener('click', (e) => {
-        const iconParent = e.target.closest('.language-lens-speak-icon');
-        if (iconParent) {
-            e.stopPropagation();
-            const text = iconParent.dataset.text;
-            speakWord(text, state.currentLang);
-        }
-    });
-
-    return tooltip;
-}
-
-const translatedNode = (state, nodeType, originalText, translated, knownWords) => {
-    const span = document.createElement(nodeType || 'span');
-    span.className = 'language-lens-word';
-    span.innerHTML = translated;
-   
-    const translatedWords = extractWords(originalText)
-        .map(word => word.toLowerCase().trim())
-        .filter(word => knownWords.has(word))
-        .map(word => ({...knownWords.get(word), original: word}));
-
-    span.appendChild(translationPopup(state, originalText, translatedWords));
-    return span;
-}
-
-// Simplify replaceNode function
-export const replaceNode = (state, node, html, knownWords) => {
-    const originalText = node.textContent;
-
-    if (!node?.parentNode || originalText === html) return;
-
-    const container = document.createElement(node.tagName || 'span');
-    container.className = 'language-lens-container';
-
-    createSentencePairs(originalText, html).forEach(([text, translated], index) => {
-        if (text === translated) {
-            container.appendChild(document.createTextNode(text))
-        } else {
-            const node = translatedNode(state, 'span', text, translated, knownWords);
-            container.appendChild(node);
-        }
-    });
-    
-    node.parentNode.replaceChild(container, node);
+export const resetProcessed = () => {
+    processed = new WeakSet();
 };
 
-export const collectTextNodes = (state, node, nodes = []) => {
-    if (!node || processedNodes.has(node)) return nodes;
-    
-    if (node.classList?.contains('language-lens-container')) return nodes;
+const skipElement = el =>
+    SKIP_TAGS.has(el.tagName)
+    || el.classList.contains(CONTAINER)
+    || (el.hasAttribute('contenteditable') && el.getAttribute('contenteditable') !== 'false');
 
-    if (node.nodeType === Node.TEXT_NODE) {
-        const text = node.nodeValue.trim();
-        if (text && state.hasKnownWord(text) && isVisible(node)) {
-            nodes.push({ node, text });
-            processedNodes.add(node);
+/** Unprocessed, visible text nodes under root; returned nodes are marked processed. */
+export const collectTextNodes = root => {
+    // Roots can be nodes added later deep inside editors or code blocks.
+    for (let el = root?.nodeType === Node.TEXT_NODE ? root.parentElement : root; el; el = el.parentElement) {
+        if (skipElement(el)) return [];
+    }
+    return root ? collect(root, []) : [];
+};
+
+const collect = (root, nodes) => {
+    if (processed.has(root)) return nodes;
+    if (root.nodeType === Node.TEXT_NODE) {
+        if (root.nodeValue.trim() && isVisible(root)) {
+            nodes.push(root);
+            processed.add(root);
         }
-    } else if (node.nodeType === Node.ELEMENT_NODE) {
-        // Skip hidden elements and translation items
-        const style = getComputedStyle(node);
-        if (style.display !== 'none' && 
-            style.visibility !== 'hidden' && 
-            !node.closest('.language-lens-tooltip')) {
-            [...(node.childNodes || [])].forEach(child => 
-                collectTextNodes(state, child, nodes)
-            );
-        }
+    } else if (root.nodeType === Node.ELEMENT_NODE) {
+        if (skipElement(root)) return nodes;
+        const style = getComputedStyle(root);
+        if (style.display === 'none' || style.visibility === 'hidden') return nodes;
+        root.childNodes.forEach(child => collect(child, nodes));
     }
     return nodes;
-}; 
+};
 
+const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+};
 
-const idsGenerator = (() => {
-    let counter = 0;
-    return () => {
-        counter = (counter + 1) % Number.MAX_SAFE_INTEGER;
-        return `s${counter}`;
-    };
-})();
+const displayElement = parts => {
+    if (!parts.reading) return document.createTextNode(parts.text ?? '');
+    const ruby = el('ruby', null, parts.base);
+    ruby.appendChild(el('rt', null, parts.reading));
+    return ruby;
+};
 
-export const processTextNodes = (nodes) => {
-    const uniqueSentences = new Map(); // text -> { id, nodes: Set(nodes) }
+const speakerIcon = () => {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('width', '16');
+    svg.setAttribute('height', '16');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('fill', 'currentColor');
+    path.setAttribute('d', SPEAKER_ICON_PATH);
+    svg.appendChild(path);
+    return svg;
+};
 
-    // Collect unique sentences while preserving node mapping
-    for (const node of nodes) {
-        const sentences = splitIntoSentences(node.text);
-        
-        sentences.filter(s => s.trim()).forEach(s => {
-            const text = s.trim();
+const tooltip = (original, entry, spoken, key, ctx) => {
+    const tip = el('span', 'language-lens-tooltip');
+    tip.appendChild(el('span', 'language-lens-tooltip-original', original));
+    const item = el('span', 'language-lens-translation-item');
+    const reading = el('span', 'language-lens-translation-reading');
+    reading.appendChild(displayElement(entry.ruby ? { base: entry.native, reading: entry.ruby } : { text: entry.native }));
+    item.appendChild(reading);
+    const speak = el('span', 'language-lens-speak-icon');
+    speak.appendChild(speakerIcon());
+    speak.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        ctx.onSpeak(key, spoken);
+    });
+    item.appendChild(speak);
+    tip.appendChild(item);
+    return tip;
+};
 
-            let sentenceData = uniqueSentences.get(text);
-            if (!sentenceData) {
-                sentenceData = { id: idsGenerator(), text, nodes: new Set() };
-                uniqueSentences.set(text, sentenceData);
-            }
-            sentenceData.nodes.add(node.node);
-        });
-    }
+/** `form` is the LLM's inflected {native, reading}; display rules still come from the entry. */
+const wordElement = (key, original, form, ctx) => {
+    const entry = ctx.words[key];
+    const reading = form.reading && form.reading !== form.native && entry.ruby ? form.reading : undefined;
+    const shown = { ...entry, native: form.native, ruby: reading };
+    const span = el('span', 'language-lens-word');
+    span.dataset.key = key;
+    span.appendChild(displayElement(getDisplayParts(shown, ctx.settings)));
+    span.appendChild(tooltip(original, entry, form.native, key, ctx));
+    span.addEventListener('mouseenter', () => ctx.onHover(key));
+    ctx.onWord(span, key);
+    return span;
+};
 
-    return Array.from(uniqueSentences.values()).map(({ id, text, nodes }) => ({
-        id,
-        text,
-        nodes: Array.from(nodes)
-    }));
+const appendSegments = (container, piece, ctx) => {
+    const unused = [...piece.candidates];
+    piece.segments.forEach(seg => {
+        if (seg.t !== undefined) {
+            container.appendChild(document.createTextNode(seg.t));
+        } else if (seg.g !== undefined) {
+            container.appendChild(el('span', 'language-lens-grammar', seg.g));
+        } else if (ctx.words[seg.w]) {
+            const idx = unused.findIndex(c => c.key === seg.w);
+            const original = idx >= 0 ? unused.splice(idx, 1)[0].surface : seg.w;
+            container.appendChild(wordElement(seg.w, original, seg, ctx));
+        }
+    });
+};
+
+/**
+ * Replaces a text node with a container holding the original text and replacement pieces
+ * ({start, end, segments, candidates} or {start, end, word: {key, surface}}).
+ * ctx: {words, settings, onWord(el, key), onHover(key), onSpeak(key, text)}
+ */
+export const renderNode = (node, pieces, ctx) => {
+    const text = node.nodeValue;
+    const container = el('span', CONTAINER);
+    let pos = 0;
+    [...pieces].sort((a, b) => a.start - b.start).forEach(piece => {
+        if (piece.start < pos) return;
+        container.appendChild(document.createTextNode(text.slice(pos, piece.start)));
+        if (piece.segments) {
+            appendSegments(container, piece, ctx);
+        } else if (ctx.words[piece.word.key]) {
+            const entry = ctx.words[piece.word.key];
+            container.appendChild(wordElement(piece.word.key, piece.word.surface, { native: entry.native, reading: entry.ruby }, ctx));
+        } else {
+            container.appendChild(document.createTextNode(text.slice(piece.start, piece.end)));
+        }
+        pos = piece.end;
+    });
+    container.appendChild(document.createTextNode(text.slice(pos)));
+    originals.set(container, text);
+    node.replaceWith(container);
+    return container;
+};
+
+export const restoreOriginals = root => {
+    root.querySelectorAll(`.${CONTAINER}`).forEach(container => {
+        if (originals.has(container)) container.replaceWith(document.createTextNode(originals.get(container)));
+    });
 };
