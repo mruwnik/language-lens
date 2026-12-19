@@ -31,8 +31,7 @@ In each sentence, a simple matcher has marked candidate words as {index:text|ent
 Replace every candidate whose meaning here is the entry's meaning, even if a native speaker might choose a near-synonym. Leave it as English only when:
 - the part of speech differs from the entry: a noun entry never replaces a verb or modal (book = 本 does not replace "book a flight");
 - it is a grammatical or idiomatic use whose meaning isn't the entry's ("go ahead", "come up with", "make do", "it's about time");
-- the sense differs: "hot sauce" means spicy, not 暑い (hot weather); "see a doctor" means consult, not 見る;
-- it is part of a name, title, code or abbreviation.
+- the sense differs: "hot sauce" means spicy, not 暑い (hot weather); "see a doctor" means consult, not 見る.
 Never write a different word in "native" than the entry. Keep spacing and punctuation.
 
 ${GRAMMAR_LEVELS[effectiveGrammarLevel(level)].rules}
