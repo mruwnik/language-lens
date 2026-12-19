@@ -34,7 +34,6 @@ const createConfig = (input, output) => ({
 
 module.exports = [
   createConfig('src/popup/popup.js', 'popup.js'),
-  createConfig('src/popup/options.js', 'options.js'),
   createConfig('src/content/contentScript.js', 'content.js'),
   createConfig('src/background/background.js', 'background.js'),
   {
@@ -46,16 +45,8 @@ module.exports = [
     plugins: [
       copy({
         targets: [
-          { 
+          {
             src: ['public/*', 'public/icons/*'],
-            dest: BUILD_DIR
-          },
-          {
-            src: 'src/lib/*',
-            dest: path.join(BUILD_DIR, 'lib')
-          },
-          {
-            src: 'public/manifest.json',
             dest: BUILD_DIR
           }
         ],
