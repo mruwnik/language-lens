@@ -1,6 +1,7 @@
 // The popup's sync section. Login runs in the background: the popup closes when the login
 // window takes focus, which would end a flow run from here.
 import { syncDataRequest } from "../lib/dataConsent.js";
+import { isSecureUrl } from "../lib/urls.js";
 
 const SETTINGS_KEY = "syncSettings";
 const STATUS_KEY = "syncStatus";
@@ -197,6 +198,10 @@ export async function initSyncSettings() {
     const url = serverUrl(server.value);
     if (!url) {
       showNote({ state: "error", message: "Enter the server's URL first" });
+      return;
+    }
+    if (!isSecureUrl(url)) {
+      showNote({ state: "error", message: "The server needs https (plain http only on this machine)" });
       return;
     }
     if (prompt.open || leavesServer(url)) {

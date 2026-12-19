@@ -2,6 +2,8 @@
 // injected `launch` (identity.launchWebAuthFlow), code exchange and refresh.
 // Ported from checker's extension/lib/oauth.js.
 
+import { sameOrigin } from './urls.js';
+
 const TIMEOUT_MS = 30000;
 
 /** Carries the HTTP status and OAuth `error`, so callers can tell a revoked login from a network fault. */
@@ -14,9 +16,16 @@ export class OAuthError extends Error {
     }
 }
 
+const FOREIGN_ENDPOINT = 'foreign_endpoint';
+
 /** The refresh token is dead (replayed, rotated or revoked): only logging in again helps. */
 export const needsLogin = err => err instanceof OAuthError
-    && (err.error === 'invalid_grant' || err.error === 'invalid_client' || err.status === 400 || err.status === 401);
+    && (['invalid_grant', 'invalid_client', FOREIGN_ENDPOINT].includes(err.error) || err.status === 400 || err.status === 401);
+
+// Codes and tokens go only to the server the user chose, whatever its metadata says.
+const checkOrigin = (baseUrl, url) => {
+    if (!sameOrigin(baseUrl, url)) throw new OAuthError(`${url} is not on ${baseUrl}`, { error: FOREIGN_ENDPOINT });
+};
 
 /**
  * Chrome only intercepts https://<id>.chromiumapp.org/, which is what getRedirectURL() gives
@@ -53,6 +62,7 @@ const fetchJson = async (url, init) => {
 
 const postForm = (url, fields) => fetchJson(url, {
     method: 'POST',
+    redirect: 'error',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(fields).toString(),
 });
@@ -65,9 +75,11 @@ const clientFields = auth => ({
 /** Runs the whole login; returns {baseUrl, token_endpoint, client_id, access_token, refresh_token}. */
 export const connect = async (baseUrl, { extRedirect, launch }) => {
     const meta = await fetchJson(`${baseUrl}/.well-known/oauth-authorization-server`);
+    ['authorization_endpoint', 'token_endpoint', 'registration_endpoint'].forEach(f => checkOrigin(baseUrl, meta[f]));
     const redirect = redirectUri(extRedirect);
     const client = await fetchJson(meta.registration_endpoint, {
         method: 'POST',
+        redirect: 'error',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
             client_name: 'Language Lens',
@@ -111,6 +123,7 @@ export const connect = async (baseUrl, { extRedirect, launch }) => {
 };
 
 export const refresh = async auth => {
+    checkOrigin(auth.baseUrl, auth.token_endpoint);
     const tokens = await postForm(auth.token_endpoint, {
         grant_type: 'refresh_token',
         refresh_token: auth.refresh_token,

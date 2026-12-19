@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals';
 import { createHash, webcrypto } from 'node:crypto';
 import { connect, refresh, redirectUri, needsLogin, OAuthError } from '../src/lib/oauth.js';
 
@@ -12,13 +13,16 @@ const FIREFOX = 'https://abc123.extensions.allizom.org/';
 const LOOPBACK = 'http://127.0.0.1/mozoauth2/abc123';
 const CHROME = 'https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/';
 
+let META_OVERRIDE = {};
+beforeEach(() => { META_OVERRIDE = {}; });
+
 const ok = body => ({ ok: true, status: 200, json: async () => body });
 
 const fakeServer = ({ token = { access_token: 'A', refresh_token: 'R' }, tokenStatus = 200 } = {}) => {
     const calls = [];
     global.fetch = async (url, init = {}) => {
         calls.push({ url, init });
-        if (url === 'https://h/.well-known/oauth-authorization-server') return ok(META);
+        if (url === 'https://h/.well-known/oauth-authorization-server') return ok({ ...META, ...META_OVERRIDE });
         if (url === META.registration_endpoint) return ok({ client_id: 'cid' });
         if (url === META.token_endpoint) return { ok: tokenStatus < 400, status: tokenStatus, json: async () => token };
         throw new Error(`unexpected ${url}`);
@@ -84,4 +88,27 @@ test('a dead refresh token needs a login, at any status; a network failure does 
     expect(offline).toBeInstanceOf(OAuthError);
     expect(needsLogin(offline)).toBe(false);
     expect(needsLogin(new OAuthError('x', { status: 500, error: 'server_error' }))).toBe(false);
+});
+
+test.each(['authorization_endpoint', 'token_endpoint', 'registration_endpoint'])(
+    'connect refuses a %s on another origin before sending anything there', async field => {
+        const calls = fakeServer();
+        META_OVERRIDE[field] = 'https://evil.example/x';
+        const launch = jest.fn();
+        await expect(connect('https://h', { extRedirect: CHROME, launch })).rejects.toThrow(/evil\.example/);
+        expect(launch).not.toHaveBeenCalled();
+        expect(calls.map(c => c.url)).toEqual(['https://h/.well-known/oauth-authorization-server']);
+    });
+
+test('refresh refuses a token endpoint off the login origin, and that needs a login', async () => {
+    const calls = fakeServer();
+    const err = await refresh({ ...AUTH, token_endpoint: 'https://evil.example/token' }).catch(e => e);
+    expect(needsLogin(err)).toBe(true);
+    expect(calls).toEqual([]);
+});
+
+test('token requests never follow redirects', async () => {
+    const calls = fakeServer();
+    await refresh(AUTH);
+    expect(calls[0].init.redirect).toBe('error');
 });

@@ -287,6 +287,27 @@ describe('auth', () => {
         console.error.mockRestore();
     });
 
+    test('the token only goes to the server that issued it; another server needs its own login', async () => {
+        storage.syncSettings.server = 'https://other.example';
+        expect(await sync.syncAll()).toMatchObject({ state: 'login', message: expect.stringMatching(/other\.example/) });
+        expect(fetch).not.toHaveBeenCalled();
+        expect(storage).not.toHaveProperty('syncAuth');
+    });
+
+    test('no plain http off this machine, for sync or login', async () => {
+        const plain = 'http://pi.example';
+        storage.syncSettings.server = plain;
+        storage.syncAuth.baseUrl = plain;
+        expect(await sync.syncAll()).toMatchObject({ state: 'login', message: expect.stringMatching(/https/) });
+        expect(fetch).not.toHaveBeenCalled();
+        await expect(sync.login(plain)).rejects.toThrow(/https/);
+    });
+
+    test('sync requests never follow redirects', async () => {
+        await sync.syncAll();
+        expect(fetch.mock.calls.every(([, init]) => init.redirect === 'error')).toBe(true);
+    });
+
     test('a changed server or deck starts again from cursor 0', async () => {
         await sync.syncAll();
         storage.syncSettings.decks = { ja: 'japanese-2' };

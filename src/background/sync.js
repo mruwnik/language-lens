@@ -6,6 +6,7 @@ import { hasSyncDataConsent } from '../lib/dataConsent.js';
 import { isoLocal } from '../lib/fsrs.js';
 import { readLang, applySync, uuid, isRefused } from './vocabStore.js';
 import { defaultDictionaries } from '../lib/defaultDictionaries.js';
+import { isSecureUrl, sameOrigin } from '../lib/urls.js';
 
 export const SETTINGS_KEY = 'syncSettings';
 export const AUTH_KEY = 'syncAuth';
@@ -65,12 +66,21 @@ const refreshAuth = stale => {
     return refreshing;
 };
 
+const NEEDS_HTTPS = 'The sync server needs https (plain http only on this machine)';
+
+// The token is the issuer's: another server, even one the user switched to, gets none.
 const post = async (url, body) => {
     let auth = await loadAuth();
     if (!auth) throw new LoginRequired('Not logged in');
+    if (!sameOrigin(url, auth.baseUrl)) {
+        await browser.storage.local.remove(AUTH_KEY);
+        throw new LoginRequired(`Log in to ${new URL(url).origin}`);
+    }
+    if (!isSecureUrl(url)) throw new LoginRequired(NEEDS_HTTPS);
     for (let attempt = 0; ; attempt++) {
         const resp = await fetch(url, {
             method: 'POST',
+            redirect: 'error',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${auth.access_token}` },
             body: JSON.stringify(body),
             signal: AbortSignal.timeout(30000),
@@ -89,6 +99,7 @@ const post = async (url, body) => {
 /** Runs the OAuth flow (from the background, since the popup closes when the login window opens). */
 export const login = async server => {
     const baseUrl = server.trim().replace(/\/+$/, '');
+    if (!isSecureUrl(baseUrl)) throw new Error(NEEDS_HTTPS);
     const auth = await connect(baseUrl, {
         extRedirect: browser.identity.getRedirectURL(),
         launch: url => browser.identity.launchWebAuthFlow({ url, interactive: true }),

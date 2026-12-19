@@ -110,6 +110,10 @@ test('no login without a valid URL or the permission', async () => {
     $('syncServer').value = 'not a url';
     $('syncLogin').click();
     expect(browser.permissions.request).not.toHaveBeenCalled();
+    $('syncServer').value = 'http://pi.example';
+    $('syncLogin').click();
+    expect(browser.permissions.request).not.toHaveBeenCalled();
+    expect($('syncStatus').textContent).toMatch(/https/);
     browser.permissions.request.mockResolvedValue(false);
     $('syncServer').value = 'https://pi.example';
     $('syncLogin').click();
