@@ -100,7 +100,11 @@ export const logout = () => browser.storage.local.remove(AUTH_KEY);
 
 // ---- sync ----
 
-/** Field entries creating items the server doesn't have yet. Chosen by the user, so explicit. */
+/**
+ * Field entries creating items the server doesn't have yet. Automatic first, so a reading
+ * conflict with an item created meanwhile is caught; words the user chose that come back
+ * over the daily budget are sent again as explicit edits (see vocabStore's handleRejection).
+ */
 const creations = (data, outbox) => Object.entries(data.items)
     .filter(([id, item]) => !item.synced && (item.keys.length || outbox.some(e => e.item === id)))
     .map(([id, item]) => ({
@@ -111,7 +115,7 @@ const creations = (data, outbox) => Object.entries(data.items)
         gloss: item.gloss,
         keys: item.keys,
         kind: item.kind ?? 'word',
-        source: item.origin === 'auto' ? 'lens' : 'lens-edit',
+        source: item.createAsEdit ? 'lens-edit' : 'lens',
     }));
 
 const byTime = outbox => outbox
@@ -156,7 +160,7 @@ export const syncLang = lang => {
             last = await round(lang, { server, deck, reset: false });
             // Entries held back (budget) stay queued; stop once a full batch drains nothing.
             const drained = last.sent === BATCH && last.outbox.length < waiting;
-            if (!last.renamed && !drained) break;
+            if (!last.retry && !drained) break;
         }
         return { state: 'ok', deck, config: last.response.config };
     })().finally(() => inFlight.delete(lang));

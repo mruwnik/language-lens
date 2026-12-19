@@ -237,7 +237,11 @@ const tagFor = (item, id) => item?.reading || item?.keys?.[0] || 'word';
 const handleRejection = (data, outbox, rejection) => {
     const { item: id, error } = rejection;
     const local = Object.hasOwn(data.items, id ?? '') ? data.items[id] : null;
-    if (error === 'budget') return true;
+    if (error === 'budget') {
+        // Budget limits automatic introductions; words the user chose go in as explicit edits.
+        if (local && !local.synced && local.origin !== 'auto') local.createAsEdit = true;
+        return true;
+    }
     if (error === 'conflict' && local?.synced && rejection.server) {
         // The server's reading of the same word was corrected since these were queued.
         outbox.forEach(e => {
@@ -285,6 +289,7 @@ const adopt = (data, outbox, serverItem) => {
     });
     item.base = Object.fromEntries(STATE_FIELDS.map(f => [f, serverItem[f] ?? null]));
     item.synced = true;
+    delete item.createAsEdit;
     item.seq = serverItem.seq;
     return id;
 };
@@ -310,7 +315,9 @@ export const applySync = (lang, { sent = [], response, sync, reset = false }) =>
     data.sync = { ...sync, at: new Date().toISOString() };
     return true;
 }, { defaults: true }).then(({ data, outbox }) => ({
-    renamed: (response.rejected ?? []).some(r => r.error === 'conflict' || r.error === 'ambiguous'),
+    // Renamed or escalated entries can go again at once.
+    retry: (response.rejected ?? []).some(r => ['conflict', 'ambiguous'].includes(r.error)
+        || (r.error === 'budget' && data.items[r.item]?.createAsEdit && !data.items[r.item].synced)),
     data,
     outbox,
 }));

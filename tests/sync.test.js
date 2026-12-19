@@ -120,25 +120,39 @@ test('first sync joins existing server items, tags a different word, uploads the
     ]);
 
     const status = await sync.syncAll();
-    expect(status).toMatchObject({ state: 'ok', results: { ja: { state: 'ok', deck: 'ja', config: { new_allowed: 5 } } } });
+    expect(status).toMatchObject({ state: 'ok', results: { ja: { state: 'ok', deck: 'ja', config: { new_allowed: 3 } } } });
 
     // The first request only pulls.
     expect(server.bodies[0]).toMatchObject({ deck: 'ja', cursor: 0, events: [] });
     const pushed = server.bodies[1].events;
     expect(pushed.filter(e => !e.event).map(e => [e.item, e.source, e.keys]).sort()).toEqual([
-        ['方#ほう', 'lens-edit', ['way']], ['私', 'lens-edit', ['I']],
+        ['方#ほう', 'lens', ['way']], ['私', 'lens', ['I']],
     ]);
     expect(pushed.filter(e => e.event).map(e => [e.item, e.event, e.reading])).toEqual([
         ['方#ほう', 'recognized', 'ほう'], ['私', 'asked', 'わたし'],
     ]);
-    expect(server.budget).toBe(5);
+    expect(server.budget).toBe(3);
 
     expect(Object.keys(items()).sort()).toEqual(['方', '方#ほう', '猫', '私']);
     expect(items()['方']).toMatchObject({ keys: ['person'], reading: 'かた', synced: true, origin: 'server' });
     expect(items()['猫']).toMatchObject({ synced: true, viewCount: 4, stability: 2.3065, confirmed: true });
     expect(items()['私']).toMatchObject({ synced: true, stability: 0.212 });
     expect(storage['outbox:ja']).toEqual([]);
-    expect(storage.ja.sync).toMatchObject({ server: SERVER, deck: 'ja', cursor: server.seq, config: { new_allowed: 5 } });
+    expect(storage.ja.sync).toMatchObject({ server: SERVER, deck: 'ja', cursor: server.seq, config: { new_allowed: 3 } });
+});
+
+test('words the user chose that hit the budget are created again as explicit edits; automatic ones wait', async () => {
+    server.budget = 0;
+    await store().recordEvents('ja', [{ item: '私', event: 'good', ts: '2026-12-19T12:00:00+09:00' }]);
+    storage.ja.items['猫'].origin = 'auto';
+    await sync.syncAll();
+    const created = server.bodies.flatMap(b => b.events).filter(e => !e.event).map(e => [e.item, e.source]);
+    expect(created).toEqual(expect.arrayContaining([['私', 'lens'], ['私', 'lens-edit'], ['猫', 'lens']]));
+    expect(created).not.toContainEqual(['猫', 'lens-edit']);
+    expect(server.items['私']).toMatchObject({ keys: ['I'], reps: 1 });
+    expect(server.items).not.toHaveProperty('猫');
+    expect(items()['私']).toMatchObject({ synced: true });
+    expect(storage['outbox:ja']).toEqual([]);
 });
 
 test('a local key the server lacks is added automatically, not replacing the server\'s', async () => {
