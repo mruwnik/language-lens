@@ -111,12 +111,18 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
 });
 
-// Streaming rewrites (content script).
+// Streaming rewrites (content script). The tab sends CANCEL {ids} for text it no longer shows;
+// a disconnect cancels everything it asked for.
 browser.runtime.onConnect.addListener(port => {
     let open = true;
-    port.onDisconnect.addListener(() => { open = false; });
+    const cancels = [];
+    // A request registers for cancels only once it has started, which can be after one arrives.
+    const cancelledIds = [];
+    port.onDisconnect.addListener(() => {
+        open = false;
+        cancels.forEach(cancel => cancel());
+    });
     const channel = {
-        isOpen: () => open,
         send: msg => {
             if (!open) return false;
             try {
@@ -126,8 +132,18 @@ browser.runtime.onConnect.addListener(port => {
             }
             return open;
         },
+        onCancel: fn => {
+            cancels.push(fn);
+            if (!open) fn();
+            else if (cancelledIds.length) fn(cancelledIds);
+        },
     };
     port.onMessage.addListener(request => {
+        if (request?.type === 'CANCEL') {
+            cancelledIds.push(...request.ids);
+            cancels.forEach(cancel => cancel(request.ids));
+            return;
+        }
         if (request?.type !== 'REWRITE') return;
         handleRewrite(request.payload, channel)
             .catch(err => {

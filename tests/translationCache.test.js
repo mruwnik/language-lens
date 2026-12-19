@@ -76,8 +76,8 @@ describe('decision cache', () => {
 
 describe('pending decisions', () => {
     test('claimPending dedups and settlePending always resolves', async () => {
-        expect(claimPending('p')).toBe(true);
-        expect(claimPending('p')).toBe(false);
+        expect(claimPending('p', 'a')).toBe(true);
+        expect(claimPending('p', 'b')).toBe(false);
         const waiting = getPending('p');
         settlePending('p', null);
         await expect(waiting).resolves.toBeNull();
@@ -85,7 +85,7 @@ describe('pending decisions', () => {
     });
 
     test('setRewrite settles a pending entry', async () => {
-        claimPending('q');
+        claimPending('q', 'a');
         const waiting = getPending('q');
         setRewrite('q', [{ t: 'd' }]);
         await expect(waiting).resolves.toEqual([{ t: 'd' }]);

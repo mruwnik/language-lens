@@ -22,12 +22,37 @@ const rewriteOf = s => ({
     segments: [{ t: 'I ' }, { w: s.candidates[0].key, native: '食べる', reading: 'たべる' }, { t: s.text.slice(s.candidates[0].end) }],
 });
 
-const run = async payload => {
+/** Starts a request like a tab's port does; `cancel(ids)` is the tab's CANCEL, `cancel()` a disconnect. */
+const start = payload => {
     const messages = [];
-    const channel = { send: msg => { messages.push(msg); return true; }, isOpen: () => true };
-    await handleRewrite({ vocab, lang: 'ja', grammarLevel: 0, ...payload }, channel);
-    const rewrites = Object.assign({}, ...messages.filter(m => m.type === 'PARTIAL_RESULT').map(m => m.rewrites));
-    return { messages, rewrites };
+    let onCancel = () => {};
+    const channel = { send: msg => { messages.push(msg); return true; }, onCancel: fn => { onCancel = fn; } };
+    const done = handleRewrite({ vocab, lang: 'ja', grammarLevel: 0, ...payload }, channel);
+    const rewrites = () => Object.assign({}, ...messages.filter(m => m.type === 'PARTIAL_RESULT').map(m => m.rewrites));
+    return { messages, done, rewrites, cancel: ids => onCancel(ids) };
+};
+const run = async payload => {
+    const request = start(payload);
+    await request.done;
+    return { messages: request.messages, rewrites: request.rewrites() };
+};
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+// Holds every LLM call until released, recording which sentence ids each was for.
+const holdCalls = () => {
+    const calls = [];
+    callLlm.mockImplementation((_, { prompt, signal }) => new Promise((resolve, reject) => {
+        const ids = [...prompt.matchAll(/^(\w+): /gm)].map(m => m[1]).filter(id => !['Target', 'Vocabulary', 'Sentences'].includes(id));
+        const call = { ids, signal, release: () => resolve('{"sentences": []}') };
+        signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+        calls.push(call);
+    }));
+    return calls;
+};
+const releaseAll = async calls => {
+    for (let i = 0; i < 20; i++) {
+        calls.forEach(c => c.release());
+        await tick();
+    }
 };
 
 beforeEach(() => {
@@ -127,46 +152,72 @@ test('failures are stored and badged until the next success', async () => {
     expect(browser.action.setBadgeText).toHaveBeenLastCalledWith({ text: '' });
 });
 
-test('stops calling the provider once the port is closed', async () => {
-    const s = sentence('s1');
-    const channel = { send: jest.fn(() => false), isOpen: () => false };
-    await handleRewrite({ sentences: [s], vocab, lang: 'ja', grammarLevel: 0 }, channel);
-    expect(callLlm).not.toHaveBeenCalled();
+test('cancelled sentences are dropped before their batch starts', async () => {
+    const calls = holdCalls();
+    const busy = Array.from({ length: 6 }, (_, i) => start({ sentences: [sentence(`b${i}`)] }));
+    await tick();
+    const owner = start({ sentences: [sentence('s1')] });
+    await tick();
+    owner.cancel(['s1']);
+    await releaseAll(calls);
+    await Promise.all([...busy.map(b => b.done), owner.done]);
+    expect(calls.flatMap(c => c.ids)).not.toContain('s1');
 });
 
 test('a batch whose owner left still runs for other tabs waiting on it', async () => {
-    let open;
-    const gate = new Promise(resolve => { open = resolve; });
-    callLlm.mockImplementation(async (_, { prompt }) => {
-        await gate;
-        const id = prompt.match(/^(\w+): I /m)[1];
-        return id === 's1' ? JSON.stringify({ sentences: [rewriteOf(s)] }) : '{"sentences": []}';
-    });
     const s = sentence('s1');
-    // Every slot is busy, so the closed tab's batch is still queued when the other tab asks.
-    const busy = ['b1', 'b2', 'b3'].map(id => run({ sentences: [sentence(id)] }));
-    let closedTab = true;
-    const owner = handleRewrite({ sentences: [s], vocab, lang: 'ja', grammarLevel: 0 },
-        { send: () => !closedTab, isOpen: () => !closedTab });
-    const other = run({ sentences: [{ ...s, id: 'other' }] });
-    open();
-    await Promise.all([...busy, owner]);
-    expect((await other).rewrites.other).toEqual(rewriteOf(s).segments);
+    const calls = holdCalls();
+    // Every slot is busy, so the owner's batch is still queued when the other tab asks.
+    const busy = Array.from({ length: 6 }, (_, i) => start({ sentences: [sentence(`b${i}`)] }));
+    await tick();
+    const owner = start({ sentences: [s] });
+    await tick();
+    const other = start({ sentences: [{ ...s, id: 'other' }] });
+    await tick();
+    owner.cancel();
+    callLlm.mockResolvedValue(JSON.stringify({ sentences: [rewriteOf(s)] }));
+    calls.forEach(c => c.release());
+    await Promise.all([...busy.map(b => b.done), owner.done, other.done]);
+    expect(other.rewrites().other).toEqual(rewriteOf(s).segments);
 });
 
-test('LLM calls are limited globally, not per request', async () => {
-    let active = 0;
-    let peak = 0;
-    callLlm.mockImplementation(async () => {
-        peak = Math.max(peak, ++active);
-        await new Promise(resolve => setTimeout(resolve, 5));
-        active--;
-        return '{"sentences": []}';
-    });
-    const long = id => ({ ...sentence(id), text: `I eat ${'x'.repeat(990)} ${++n}.` });
-    await Promise.all([1, 2, 3].map(r => run({ sentences: [long(`a${r}`), long(`b${r}`)] })));
-    expect(callLlm).toHaveBeenCalledTimes(6);
-    expect(peak).toBe(3);
+test('an in-flight call nobody wants any more is aborted, and its sentences still settle', async () => {
+    const s = sentence('s1');
+    const calls = holdCalls();
+    const owner = start({ sentences: [s] });
+    await tick();
+    await tick();
+    expect(calls).toHaveLength(1);
+    owner.cancel();
+    expect(calls[0].signal.aborted).toBe(true);
+    await owner.done;
+    // Settled, so a later request for the same sentence asks again rather than waiting forever.
+    const again = { ...s, id: 'again' };
+    callLlm.mockResolvedValue(JSON.stringify({ sentences: [rewriteOf(again)] }));
+    expect((await run({ sentences: [again] })).rewrites.again).toEqual(rewriteOf(s).segments);
+});
+
+test('the latest request and on-screen sentences get free slots first', async () => {
+    const calls = holdCalls();
+    const busy = Array.from({ length: 6 }, (_, i) => start({ sentences: [sentence(`b${i}`)] }));
+    await tick();
+    const older = start({ sentences: [sentence('old')] });
+    const newer = start({ sentences: [sentence('near'), { ...sentence('seen'), visible: true }] });
+    await tick();
+    await tick();
+    calls.slice(0, 3).forEach(c => c.release());
+    await tick();
+    await tick();
+    expect(calls.slice(6).map(c => c.ids)).toEqual([['seen'], ['near'], ['old']]);
+    await releaseAll(calls);
+    await Promise.all([...busy.map(b => b.done), older.done, newer.done]);
+});
+
+test('batches stay small', async () => {
+    callLlm.mockResolvedValue('{"sentences": []}');
+    const sentences = Array.from({ length: 6 }, (_, i) => ({ ...sentence(`s${i}`), text: `I eat ${'x'.repeat(95)} ${++n}.` }));
+    await run({ sentences });
+    expect(callLlm).toHaveBeenCalledTimes(3);
 });
 
 test('concurrent requests cannot together overshoot the token limit', async () => {
@@ -183,12 +234,21 @@ test('concurrent requests cannot together overshoot the token limit', async () =
     expect(callLlm).toHaveBeenCalledTimes(2);
 });
 
-test('timeouts are not retried', async () => {
-    const timeout = Object.assign(new Error('timed out'), { name: 'TimeoutError' });
-    callLlm.mockRejectedValue(timeout);
+test('a timed-out batch is retried once, split in half', async () => {
+    const timeout = () => Promise.reject(Object.assign(new Error('timed out'), { name: 'TimeoutError' }));
     jest.spyOn(console, 'error').mockImplementation(() => {});
-    expect((await run({ sentences: [sentence('s1')] })).rewrites).toEqual({ s1: null });
-    expect(callLlm).toHaveBeenCalledTimes(1);
+    const [a, b] = [sentence('s1'), sentence('s2')];
+    callLlm.mockImplementation((_, { prompt }) => (prompt.includes('s2: ') && prompt.includes('s1: ')
+        ? timeout()
+        : Promise.resolve(JSON.stringify({ sentences: [rewriteOf(prompt.includes('s1: ') ? a : b)] }))));
+    const { rewrites } = await run({ sentences: [a, b] });
+    expect(rewrites).toEqual({ s1: rewriteOf(a).segments, s2: rewriteOf(b).segments });
+    expect(callLlm).toHaveBeenCalledTimes(3);
+
+    callLlm.mockReset();
+    callLlm.mockImplementation(timeout);
+    expect((await run({ sentences: [sentence('s3'), sentence('s4')] })).rewrites).toEqual({ s3: null, s4: null });
+    expect(callLlm).toHaveBeenCalledTimes(3);
 });
 
 describe('handleRequestNewWords', () => {

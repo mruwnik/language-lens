@@ -16,13 +16,16 @@ import {
     setRewrite,
     claimPending,
     getPending,
-    hasWaiters,
+    unwant,
+    isWanted,
     settlePending,
     loadCache,
 } from '../lib/translationCache.js';
 
-const BATCH_CHARS = 1000;
-const MAX_PARALLEL = 3;
+// Models think before answering, so a call's time grows with its batch: ~300 chars (3-4
+// sentences) stays well inside the timeout, and more of them run at once.
+const BATCH_CHARS = 300;
+const MAX_PARALLEL = 6;
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 100;
 
@@ -50,23 +53,9 @@ const batchByChars = sentences => {
     return batches;
 };
 
-// Across all tabs: each request runs its own batches, and feeds can start many requests.
-let active = 0;
-const slotWaiters = [];
-const withSlot = async fn => {
-    while (active >= MAX_PARALLEL) await new Promise(resolve => slotWaiters.push(resolve));
-    active++;
-    try {
-        return await fn();
-    } finally {
-        active--;
-        slotWaiters.shift()?.();
-    }
-};
-
 class NonRetryableError extends Error {}
 
-const rewriteBatch = async (batch, { vocab, lang, level, settings }) => {
+const rewriteBatch = async (batch, { vocab, lang, level, settings }, signal) => {
     const system = rewriteSystemPrompt(level);
     const prompt = buildRewritePrompt(batch, vocab, lang);
     const limit = await reserveTokens(
@@ -76,19 +65,21 @@ const rewriteBatch = async (batch, { vocab, lang, level, settings }) => {
     );
     if (!limit.allowed) throw new NonRetryableError(limit.reason);
     try {
-        return parseRewrites(await callLlm(settings, { system, prompt, schema: REWRITE_SCHEMA }), batch, level, vocab, lang);
+        return parseRewrites(await callLlm(settings, { system, prompt, schema: REWRITE_SCHEMA, signal }), batch, level, vocab, lang);
     } finally {
         limit.release();
     }
 };
 
-// A stalled server would hold a slot for every retry.
-const retryable = err => !(err instanceof NonRetryableError) && err?.name !== 'TimeoutError';
+const isTimeout = err => err?.name === 'TimeoutError';
+const isAbort = err => err?.name === 'AbortError';
+// Timeouts get one retry of their own, as two smaller batches.
+const retryable = err => !(err instanceof NonRetryableError) && !isTimeout(err) && !isAbort(err);
 
-const rewriteWithRetries = async (batch, context) => {
+const rewriteWithRetries = async (batch, context, signal) => {
     for (let attempt = 1; ; attempt++) {
         try {
-            return await rewriteBatch(batch, context);
+            return await rewriteBatch(batch, context, signal);
         } catch (err) {
             if (!retryable(err) || attempt >= MAX_RETRIES) throw err;
             await sleep(RETRY_DELAY_MS * 2 ** attempt);
@@ -96,10 +87,87 @@ const rewriteWithRetries = async (batch, context) => {
     }
 };
 
+// One queue for every tab. Free slots go to on-screen sentences first, then to the newest
+// request: what the reader looks at now, not what they scrolled past.
+const queue = [];
+const running = new Set();
+const before = (a, b) => Number(b.visible) - Number(a.visible) || b.request.seq - a.request.seq;
+let requestSeq = 0;
+
+const pump = () => {
+    while (running.size < MAX_PARALLEL && queue.length) {
+        queue.sort(before);
+        const task = queue.shift();
+        running.add(task);
+        runTask(task).finally(() => {
+            running.delete(task);
+            task.request.taskDone();
+            pump();
+        });
+    }
+};
+
+const enqueue = tasks => {
+    tasks.forEach(task => task.request.tasks++);
+    queue.push(...tasks);
+    pump();
+};
+
+const runTask = async task => {
+    const { request, visible } = task;
+    // Sentences nobody wants any more are dropped before their call starts.
+    const batch = task.batch.filter(s => isWanted(s.cacheKey));
+    task.batch.filter(s => !batch.includes(s)).forEach(s => settlePending(s.cacheKey, null));
+    if (!batch.length) return;
+    task.batch = batch;
+    task.controller = new AbortController();
+
+    const rewrites = {};
+    let retrying = false;
+    try {
+        request.called = true;
+        const parsed = await rewriteWithRetries(batch, request.context, task.controller.signal);
+        if (!parsed) request.failure = 'the reply was not the requested JSON';
+        batch.forEach(s => {
+            const segments = parsed?.[s.id];
+            if (segments) {
+                setRewrite(s.cacheKey, segments);
+                request.accepted++;
+                rewrites[s.id] = segments;
+            }
+        });
+    } catch (err) {
+        if (isTimeout(err) && !task.retry) {
+            retrying = true;
+            const half = Math.ceil(batch.length / 2);
+            const halves = batch.length > 1 ? [batch.slice(0, half), batch.slice(half)] : [batch];
+            enqueue(halves.map(part => ({ batch: part, request, visible, retry: true })));
+        } else if (!isAbort(err)) {
+            console.error('Rewrite batch failed, using local replacement:', err);
+            request.failure = err.message;
+        }
+    } finally {
+        if (!retrying) {
+            batch.forEach(s => {
+                settlePending(s.cacheKey, null);
+                rewrites[s.id] ??= null;
+            });
+            request.send(rewrites);
+        }
+    }
+};
+
+// Calls already running finish (their results are cached) unless nobody wants any of them.
+const abortUnwanted = () => running.forEach(task => {
+    if (task.controller && !task.batch.some(s => isWanted(s.cacheKey))) task.controller.abort();
+});
+
 /**
  * Streams {type: 'PARTIAL_RESULT', rewrites: {id: segments | null}} then
- * {type: 'TRANSLATION_COMPLETE'}. null means "replace locally".
- * @param {{send: (msg) => void, isOpen: () => boolean}} channel
+ * {type: 'TRANSLATION_COMPLETE'}. null means the rewrite definitively failed.
+ * Sentences may carry `visible: true` when on screen, which puts them first.
+ * @param {{send: (msg) => boolean, onCancel: (fn: (ids?: string[]) => void) => void}} channel
+ *   onCancel's callback gets the ids no longer wanted, or nothing for all of them.
  */
 export async function handleRewrite({ sentences, vocab, lang, grammarLevel }, channel) {
     const level = effectiveGrammarLevel(grammarLevel);
@@ -113,53 +181,44 @@ export async function handleRewrite({ sentences, vocab, lang, grammarLevel }, ch
     }
 
     await loadCache();
+    let finished;
+    const request = {
+        seq: ++requestSeq,
+        context: { vocab, lang, level, settings },
+        send,
+        tasks: 0,
+        called: false,
+        accepted: 0,
+        failure: null,
+        done: new Promise(resolve => { finished = resolve; }),
+        taskDone: () => --request.tasks || finished(),
+    };
     const keyed = sentences.map(s => ({ ...s, cacheKey: rewriteKey(s.text, s.candidates, level, vocab) }));
+    channel.onCancel?.(ids => {
+        keyed.filter(s => !ids || ids.includes(s.id)).forEach(s => unwant(s.cacheKey, request));
+        abortUnwanted();
+    });
+
     const cached = {};
     const waiting = [];
     const toFetch = [];
     keyed.forEach(s => {
         const hit = getRewrite(s.cacheKey);
         if (hit) cached[s.id] = hit;
-        else if (claimPending(s.cacheKey)) toFetch.push(s);
+        else if (claimPending(s.cacheKey, request)) toFetch.push(s);
         else waiting.push(getPending(s.cacheKey).then(segments => send({ [s.id]: segments })));
     });
     send(cached);
 
-    const context = { vocab, lang, level, settings };
-    let called = false;
-    let accepted = 0;
-    let failure = null;
-    const fetching = Promise.all(batchByChars(toFetch).map(batch => withSlot(async () => {
-        const rewrites = {};
-        try {
-            if (!channel.isOpen() && !batch.some(s => hasWaiters(s.cacheKey))) return;
-            called = true;
-            const parsed = await rewriteWithRetries(batch, context);
-            if (!parsed) failure = 'the reply was not the requested JSON';
-            batch.forEach(s => {
-                const segments = parsed?.[s.id];
-                if (segments) {
-                    setRewrite(s.cacheKey, segments);
-                    accepted++;
-                }
-                rewrites[s.id] = segments ?? null;
-            });
-        } catch (err) {
-            console.error('Rewrite batch failed, using local replacement:', err);
-            failure = err.message;
-        } finally {
-            batch.forEach(s => {
-                settlePending(s.cacheKey, null);
-                rewrites[s.id] = rewrites[s.id] ?? null;
-            });
-            send(rewrites);
-        }
-    })));
+    const tasks = [true, false].flatMap(visible => batchByChars(toFetch.filter(s => Boolean(s.visible) === visible))
+        .map(batch => ({ batch, request, visible })));
+    if (tasks.length) enqueue(tasks);
+    else finished();
 
-    await Promise.all([fetching, ...waiting]);
+    await Promise.all([request.done, ...waiting]);
     channel.send({ type: 'TRANSLATION_COMPLETE' });
-    if (!called) return;
-    failure ??= accepted ? null : 'every rewrite was rejected by validation';
+    if (!request.called) return;
+    const failure = request.failure ?? (request.accepted ? null : 'every rewrite was rejected by validation');
     await (failure ? reportFailure(failure) : reportSuccess()).catch(err => console.error('Could not record LLM status:', err));
 }
 

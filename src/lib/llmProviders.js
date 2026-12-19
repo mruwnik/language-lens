@@ -14,18 +14,30 @@ const apiError = async (provider, response) => {
 // Under Chrome's 30s limit for a service worker waiting on a fetch.
 export const REQUEST_TIMEOUT_MS = 25000;
 
-const postJson = async (provider, url, headers, body) => {
+// AbortSignal.any needs Firefox 124.
+const timeoutOr = signal => {
+    const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    if (!signal) return timeout;
+    const controller = new AbortController();
+    [timeout, signal].forEach(s => {
+        if (s.aborted) controller.abort(s.reason);
+        else s.addEventListener('abort', () => controller.abort(s.reason), { once: true });
+    });
+    return controller.signal;
+};
+
+const postJson = async (provider, url, headers, body, signal) => {
     const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: timeoutOr(signal),
     });
     if (!response.ok) throw await apiError(provider, response);
     return response.json();
 };
 
-async function callOpenAI({ apiKey, llmModel }, { system, prompt, schema }, url, jsonMode) {
+async function callOpenAI({ apiKey, llmModel }, { system, prompt, schema, signal }, url, jsonMode) {
     const data = await postJson('openai', url, apiKey ? { Authorization: `Bearer ${apiKey}` } : {}, {
         model: llmModel,
         messages: [
@@ -34,7 +46,7 @@ async function callOpenAI({ apiKey, llmModel }, { system, prompt, schema }, url,
         ],
         // OpenAI-compatible local servers differ in which response_format values they accept.
         ...(schema && jsonMode ? { response_format: { type: 'json_object' } } : {}),
-    });
+    }, signal);
     const text = data.choices?.[0]?.message?.content?.trim() ?? '';
     return {
         text,
@@ -42,7 +54,7 @@ async function callOpenAI({ apiKey, llmModel }, { system, prompt, schema }, url,
     };
 }
 
-async function callAnthropic({ apiKey, llmModel }, { system, prompt, schema }) {
+async function callAnthropic({ apiKey, llmModel }, { system, prompt, schema, signal }) {
     const is5Family = ANTHROPIC_5_FAMILY.test(llmModel);
     const data = await postJson('anthropic', 'https://api.anthropic.com/v1/messages', {
         'x-api-key': apiKey,
@@ -60,7 +72,7 @@ async function callAnthropic({ apiKey, llmModel }, { system, prompt, schema }) {
                 ...(schema ? { format: { type: 'json_schema', schema } } : {}),
             },
         } : {}),
-    });
+    }, signal);
     if (data.stop_reason === 'refusal' || data.stop_reason === 'max_tokens') {
         throw new Error(`anthropic response stopped: ${data.stop_reason}`);
     }
@@ -70,13 +82,13 @@ async function callAnthropic({ apiKey, llmModel }, { system, prompt, schema }) {
     };
 }
 
-async function callGoogle({ apiKey, llmModel }, { system, prompt, schema }) {
+async function callGoogle({ apiKey, llmModel }, { system, prompt, schema, signal }) {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${llmModel}:generateContent`;
     const data = await postJson('google', url, { 'x-goog-api-key': apiKey }, {
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         ...(schema ? { generationConfig: { responseMimeType: 'application/json' } } : {}),
-    });
+    }, signal);
     const meta = data.usageMetadata;
     return {
         text: data.candidates?.[0]?.content?.parts?.map(p => p.text ?? '').join('') ?? '',

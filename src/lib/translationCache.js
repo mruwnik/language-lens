@@ -101,24 +101,27 @@ export const setRewrite = (key, segments) => {
     settlePending(key, segments);
 };
 
-/** Returns true if the caller now owns the request for `key` and must settle it. */
-export const claimPending = key => {
-    if (pending.has(key)) return false;
+/**
+ * Returns true if `who` now owns the request for `key` and must settle it. Either way `who`
+ * wants the result until `unwant`; nobody wanting it means its call may be dropped.
+ */
+export const claimPending = (key, who) => {
+    const entry = pending.get(key);
+    if (entry) {
+        entry.wanters.add(who);
+        return false;
+    }
     let resolve;
     const promise = new Promise(res => { resolve = res; });
-    pending.set(key, { promise, resolve, waited: false });
+    pending.set(key, { promise, resolve, wanters: new Set([who]) });
     return true;
 };
 
-export const getPending = key => {
-    const entry = pending.get(key);
-    if (!entry) return undefined;
-    entry.waited = true;
-    return entry.promise;
-};
+export const getPending = key => pending.get(key)?.promise;
 
-/** Whether a request other than the owner's is waiting for `key`. */
-export const hasWaiters = key => Boolean(pending.get(key)?.waited);
+export const unwant = (key, who) => pending.get(key)?.wanters.delete(who);
+
+export const isWanted = key => Boolean(pending.get(key)?.wanters.size);
 
 /** `segments` of null means "no LLM rewrite, replace locally". */
 export const settlePending = (key, segments) => {

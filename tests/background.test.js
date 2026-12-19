@@ -1,9 +1,13 @@
 import { jest } from '@jest/globals';
 
 let mockRepairs = 0;
+const mockCancelled = [];
 jest.mock('../src/lib/settings.js', () => ({ loadLlmSettings: jest.fn(), repairSavedModels: jest.fn(async () => { mockRepairs++; }) }));
 jest.mock('../src/background/rewriter.js', () => ({
-    handleRewrite: jest.fn(async (payload, channel) => channel.send({ type: 'TRANSLATION_COMPLETE' })),
+    handleRewrite: jest.fn(async (payload, channel) => {
+        channel.onCancel(ids => mockCancelled.push(ids ?? 'all'));
+        channel.send({ type: 'TRANSLATION_COMPLETE' });
+    }),
     handleRequestNewWords: jest.fn(async () => ({ newWords: { dog: { native: '犬' } } })),
     llmConfigured: s => Boolean(s.llmModel && s.apiKey),
 }));
@@ -64,10 +68,14 @@ test('rewrites stream over a port', async () => {
     const port = {
         postMessage: msg => posted.push(msg),
         onMessage: { addListener: fn => { port.receive = fn; } },
-        onDisconnect: { addListener: jest.fn() },
+        onDisconnect: { addListener: fn => { port.disconnected = fn; } },
     };
     listeners.connect(port);
     port.receive({ type: 'REWRITE', payload: { sentences: [] } });
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(posted).toEqual([{ type: 'TRANSLATION_COMPLETE' }]);
+
+    port.receive({ type: 'CANCEL', ids: ['s1'] });
+    port.disconnected();
+    expect(mockCancelled).toEqual([['s1'], 'all']);
 });

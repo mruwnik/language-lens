@@ -80,10 +80,18 @@ describe('OpenAI-compatible', () => {
         expect(Object.values(storedTokens()['gpt-4o-mini'].output)).toEqual([5]);
     });
 
-    test('requests carry a timeout signal', async () => {
+    test('requests carry a timeout signal that the caller can also abort', async () => {
         fetch.mockResolvedValue(reply);
         await callLlm({ llmProvider: 'openai', llmModel: 'gpt-4o-mini', apiKey: 'k' }, request);
         expect(fetch.mock.calls.at(-1)[1].signal).toBeInstanceOf(AbortSignal);
+
+        const controller = new AbortController();
+        await callLlm({ llmProvider: 'anthropic', llmModel: 'claude-haiku-5-5', apiKey: 'k' }, { ...request, signal: controller.signal })
+            .catch(() => {});
+        const signal = fetch.mock.calls.at(-1)[1].signal;
+        expect(signal.aborted).toBe(false);
+        controller.abort();
+        expect(signal.aborted).toBe(true);
     });
 
     test('OpenWebUI uses the configured base URL', async () => {
