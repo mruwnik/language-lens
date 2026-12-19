@@ -78,6 +78,18 @@ describe('buildMatcher', () => {
         ]);
     });
 
+    test.each([
+        ['look for', 'She is looking for it; he looked for it; it looks for us.', [['look for', 'looking for'], ['look for', 'looked for'], ['look for', 'looks for']]],
+        ['turn off', 'I turned off the light.', [['turn off', 'turned off']]],
+        ['stand out', 'It stood out, and it stands out.', [['stand out', 'stood out'], ['stand out', 'stands out']]],
+        ['get used to', 'I got used to it; I am getting used to it.', [['get used to', 'got used to'], ['get used to', 'getting used to']]],
+        ['wake up', 'She woke up early.', [['wake up', 'woke up']]],
+        ['was born', 'They were born in May; I was born later.', [['was born', 'were born'], ['was born', 'was born']]],
+        ['make sense', 'It made sense.', [['make sense', 'made sense']]],
+    ])('multi-word %p inflects its verb: %p', (key, text, expected) => {
+        expect(keysIn(buildMatcher([key]), text)).toEqual(expected);
+    });
+
     test('an exact key wins over another key\'s inflection', () => {
         const matcher = buildMatcher(['see', 'saw']);
         expect(keysIn(matcher, 'I saw a saw.')).toEqual([['saw', 'saw'], ['saw', 'saw']]);

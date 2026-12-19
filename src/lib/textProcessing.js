@@ -38,6 +38,23 @@ const IRREGULAR = new Map(Object.entries({
     write: ['writes', 'wrote', 'written', 'writing'],
     see: ['sees', 'saw', 'seen', 'seeing'],
     hear: ['hears', 'heard', 'hearing'],
+    make: ['makes', 'made', 'making'],
+    get: ['gets', 'got', 'gotten', 'getting'],
+    stand: ['stands', 'stood', 'standing'],
+    wake: ['wakes', 'woke', 'woken', 'waking'],
+    take: ['takes', 'took', 'taken', 'taking'],
+    give: ['gives', 'gave', 'given', 'giving'],
+    find: ['finds', 'found', 'finding'],
+    run: ['runs', 'ran', 'running'],
+    put: ['puts', 'putting'],
+    set: ['sets', 'setting'],
+    bring: ['brings', 'brought', 'bringing'],
+    keep: ['keeps', 'kept', 'keeping'],
+    hold: ['holds', 'held', 'holding'],
+    fall: ['falls', 'fell', 'fallen', 'falling'],
+    grow: ['grows', 'grew', 'grown', 'growing'],
+    break: ['breaks', 'broke', 'broken', 'breaking'],
+    think: ['thinks', 'thought', 'thinking'],
     good: ['better', 'best'],
     bad: ['worse', 'worst'],
     new: ['newer', 'newest'],
@@ -65,15 +82,31 @@ const regularForms = w => {
     return [plural, base + 'ed', ing, base + 'er', base + 'est'];
 };
 
+const formsOf = w => {
+    if (IRREGULAR.has(w)) return IRREGULAR.get(w);
+    if (NO_INFLECT.has(w) || w.length < 3 || !VOWEL.test(w)) return [];
+    return regularForms(w);
+};
+
+const BE = ['be', 'am', 'is', 'are', 'was', 'were', 'been', 'being'];
+
+// A verb's own forms: third person, past, -ing (and irregular participles).
+const verbForms = w => {
+    if (BE.includes(w)) return BE.filter(f => f !== w);
+    if (IRREGULAR.has(w)) return IRREGULAR.get(w);
+    const [third, past, ing] = formsOf(w);
+    return third ? [third, past, ing] : [];
+};
+
+// The last word inflects for compounds ("ice creams"); the first, for phrasal verbs ("looked for").
 const inflect = key => {
     const words = key.toLowerCase().split(/\s+/);
     const last = words.pop();
     const prefix = words.length ? words.join(' ') + ' ' : '';
-    let forms;
-    if (IRREGULAR.has(last)) forms = IRREGULAR.get(last);
-    else if (NO_INFLECT.has(last) || last.length < 3 || !VOWEL.test(last)) forms = [];
-    else forms = regularForms(last);
-    return forms.map(f => prefix + f);
+    const forms = formsOf(last).map(f => prefix + f);
+    if (!words.length) return forms;
+    const [first, ...rest] = [...words, last];
+    return [...forms, ...verbForms(first).map(f => [f, ...rest].join(' '))];
 };
 
 const escapeRegex = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
