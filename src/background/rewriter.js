@@ -35,7 +35,17 @@ const MAX_RETRY_DELAY_MS = 10000;
 export const llmConfigured = settings =>
     Boolean(settings.llmModel) && Boolean(settings.apiKey || settings.llmProvider === 'openwebui');
 
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const sleep = (ms, signal) => new Promise((resolve, reject) => {
+    const abort = () => {
+        clearTimeout(timer);
+        reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+    };
+    const timer = setTimeout(() => {
+        signal.removeEventListener('abort', abort);
+        resolve();
+    }, ms);
+    signal.addEventListener('abort', abort, { once: true });
+});
 const estimateTokens = chars => Math.ceil(chars / 4);
 
 const batchByChars = sentences => {
@@ -80,8 +90,10 @@ const rewriteWithRetries = async (batch, context, signal) => {
         try {
             return await rewriteBatch(batch, context, signal);
         } catch (err) {
-            if (!err.retryable || attempt >= MAX_RETRIES) throw err;
-            await sleep(Math.min(err.retryAfterMs ?? RETRY_DELAY_MS * 2 ** attempt, MAX_RETRY_DELAY_MS));
+            const delay = err.retryAfterMs ?? RETRY_DELAY_MS * 2 ** attempt;
+            // Retrying before the provider's retry-after would only be refused again.
+            if (!err.retryable || attempt >= MAX_RETRIES || delay > MAX_RETRY_DELAY_MS) throw err;
+            await sleep(delay, signal);
         }
     }
 };
@@ -144,7 +156,8 @@ const runTask = async task => {
         } else if (isAbort(err)) {
             // Someone may have asked for these again while the abort landed.
             requeued = batch.filter(s => isWanted(s.cacheKey));
-            if (requeued.length) enqueue([{ ...task, batch: requeued }]);
+            // Whoever re-asked is most likely looking at them.
+            if (requeued.length) enqueue([{ ...task, batch: requeued, visible: true }]);
         } else {
             console.error('Rewrite batch failed, using local replacement:', err);
             request.failure = err.message;
