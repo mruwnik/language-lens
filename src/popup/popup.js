@@ -2,6 +2,7 @@ import "../lib/browser.js";
 import { defaultDictionaries } from "../lib/defaultDictionaries.js";
 import { withDefaults } from "../lib/languageData.js";
 import { wordsView } from "../lib/items.js";
+import { initSyncSettings } from "./syncSettings.js";
 import {
   getAvailableModels,
   chooseModels,
@@ -737,8 +738,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   const { lastLanguage } = await browser.storage.local.get("lastLanguage");
   let currentLang = lastLanguage || "ja";
 
+  const showDeck = await initSyncSettings();
   const switchLanguage = async (lang) => {
     currentLang = lang;
+    showDeck(lang);
     elements.langSelect.value = lang;
     await browser.storage.local.set({ lastLanguage: lang });
     // The content script only sees words that are in storage.

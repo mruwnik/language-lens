@@ -764,6 +764,36 @@
   </div>
 
   <div class="section">
+    <details id="syncDetails">
+      <summary>Sync</summary>
+      <div class="sync-settings">
+        <div class="setting-group">
+          <label for="syncBackend">Spaced repetition</label>
+          <select id="syncBackend" class="setting-select">
+            <option value="local">This browser only</option>
+            <option value="sync">This browser, synced with a server</option>
+          </select>
+        </div>
+        <div id="syncFields" hidden>
+          <div class="setting-group">
+            <label for="syncServer">Server URL</label>
+            <input type="url" id="syncServer" placeholder="https://raspberry.example" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="setting-group">
+            <label for="syncDeck">Deck for this language</label>
+            <input type="text" id="syncDeck" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="model-row">
+            <button id="syncLogin" class="action-btn">Log in</button>
+            <button id="syncNow" class="action-btn">Sync now</button>
+          </div>
+          <span id="syncStatus" class="setting-help" role="status" aria-live="polite"></span>
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <div class="section">
     <details id="tokenUsageDetails">
       <summary>Token Usage</summary>
       <div class="token-usage">
