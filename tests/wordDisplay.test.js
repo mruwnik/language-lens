@@ -1,35 +1,4 @@
-import { getDisplayText, getDisplayParts, formatTooltip } from '../src/lib/wordDisplay.js';
-
-describe('getDisplayText', () => {
-    test.each([
-        [
-            { native: '漢字', ruby: 'かんじ', useKanji: true },
-            undefined,
-            '漢字'
-        ],
-        [
-            { native: '漢字', ruby: 'かんじ', useKanji: false },
-            undefined,
-            '<ruby>漢字<rt>かんじ</rt></ruby>'
-        ],
-        [
-            { native: '漢字', useKanji: false },
-            undefined,
-            '漢字'
-        ],
-        [
-            { native: '漢字', ruby: 'かんじ', useKanji: false },
-            { showKanji: false },
-            'かんじ'
-        ],
-        [
-            { native: 'hello', ruby: undefined, useKanji: false },
-            undefined,
-            'hello'
-        ]
-    ])('getDisplayText(%p, %p) => %p', (wordData, settings, expected) =>
-        expect(getDisplayText(wordData, settings)).toBe(expected));
-});
+import { getDisplayParts, formatTooltip } from '../src/lib/wordDisplay.js';
 
 describe('formatTooltip', () => {
     test.each([

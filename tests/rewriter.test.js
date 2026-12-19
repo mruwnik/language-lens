@@ -63,6 +63,8 @@ beforeEach(() => {
     callLlm.mockReset();
 });
 
+afterEach(() => jest.useRealTimers());
+
 test('without an API key every sentence falls back to local replacement', async () => {
     loadLlmSettings.mockResolvedValue({ llmProvider: 'openai', llmModel: 'm' });
     const s = sentence('s1');
@@ -115,10 +117,14 @@ test('the system prompt, schema and grammar level reach the provider', async () 
 
 test('a failing provider settles everything with local fallback, including concurrent waiters', async () => {
     const s = sentence('s1');
-    callLlm.mockRejectedValue(new Error('anthropic API error 500: overloaded'));
+    callLlm.mockRejectedValue(Object.assign(new Error('anthropic API error 500: overloaded'), { retryable: true }));
     jest.spyOn(console, 'error').mockImplementation(() => {});
 
-    const [a, b] = await Promise.all([run({ sentences: [s] }), run({ sentences: [{ ...s, id: 'other' }] })]);
+    jest.useFakeTimers();
+    const both = Promise.all([run({ sentences: [s] }), run({ sentences: [{ ...s, id: 'other' }] })]);
+    await jest.advanceTimersByTimeAsync(10000);
+    const [a, b] = await both;
+    jest.useRealTimers();
     expect(a.rewrites).toEqual({ s1: null });
     expect(b.rewrites).toEqual({ other: null });
     expect(callLlm).toHaveBeenCalledTimes(3);
@@ -133,6 +139,7 @@ test('failures are stored and badged until the next success', async () => {
     jest.spyOn(console, 'error').mockImplementation(() => {});
     callLlm.mockRejectedValue(new Error('anthropic API error 404: model not found'));
     await run({ sentences: [sentence('s1')] });
+    expect(callLlm).toHaveBeenCalledTimes(1);
     expect(browser.storage.local.set).toHaveBeenCalledWith({
         llmStatus: { error: 'anthropic API error 404: model not found', at: expect.any(Number) },
     });
@@ -150,6 +157,57 @@ test('failures are stored and badged until the next success', async () => {
     await run({ sentences: [s] });
     expect(browser.storage.local.remove).toHaveBeenCalledWith('llmStatus');
     expect(browser.action.setBadgeText).toHaveBeenLastCalledWith({ text: '' });
+});
+
+test('a rate limit is retried when the provider says', async () => {
+    const s = sentence('s1');
+    callLlm.mockRejectedValueOnce(Object.assign(new Error('429'), { retryable: true, retryAfterMs: 5000 }));
+    callLlm.mockResolvedValue(JSON.stringify({ sentences: [rewriteOf(s)] }));
+    jest.useFakeTimers();
+    const request = run({ sentences: [s] });
+    await jest.advanceTimersByTimeAsync(4000);
+    expect(callLlm).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect((await request).rewrites.s1).toEqual(rewriteOf(s).segments);
+});
+
+test('a rate limit longer than the cap is given up on, not retried early', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    callLlm.mockRejectedValue(Object.assign(new Error('429'), { retryable: true, retryAfterMs: 60 * 1000 }));
+    expect((await run({ sentences: [sentence('s1')] })).rewrites).toEqual({ s1: null });
+    expect(callLlm).toHaveBeenCalledTimes(1);
+});
+
+test('a cancelled call waiting to retry stops waiting', async () => {
+    callLlm.mockRejectedValue(Object.assign(new Error('429'), { retryable: true, retryAfterMs: 5000 }));
+    jest.useFakeTimers();
+    const owner = start({ sentences: [sentence('s1')] });
+    await jest.advanceTimersByTimeAsync(0);
+    owner.cancel();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(owner.messages.at(-1)).toEqual({ type: 'TRANSLATION_COMPLETE' });
+    expect(callLlm).toHaveBeenCalledTimes(1);
+});
+
+test('a call cancelled as its retryable failure arrives does not wait to retry', async () => {
+    let owner;
+    callLlm.mockImplementation(() => {
+        owner.cancel();
+        return Promise.reject(Object.assign(new Error('429'), { retryable: true, retryAfterMs: 5000 }));
+    });
+    jest.useFakeTimers();
+    owner = start({ sentences: [sentence('s1')] });
+    await jest.advanceTimersByTimeAsync(0);
+    expect(owner.messages.at(-1)).toEqual({ type: 'TRANSLATION_COMPLETE' });
+    expect(callLlm).toHaveBeenCalledTimes(1);
+});
+
+test('a request from a tab that already closed calls nothing', async () => {
+    const messages = [];
+    const closed = { send: msg => { messages.push(msg); return true; }, onCancel: fn => fn() };
+    await handleRewrite({ vocab, lang: 'ja', grammarLevel: 0, sentences: [sentence('s1')] }, closed);
+    expect(callLlm).not.toHaveBeenCalled();
+    expect(messages.at(-1)).toEqual({ type: 'TRANSLATION_COMPLETE' });
 });
 
 test('cancelled sentences are dropped before their batch starts', async () => {
@@ -195,6 +253,41 @@ test('an in-flight call nobody wants any more is aborted, and its sentences stil
     const again = { ...s, id: 'again' };
     callLlm.mockResolvedValue(JSON.stringify({ sentences: [rewriteOf(again)] }));
     expect((await run({ sentences: [again] })).rewrites.again).toEqual(rewriteOf(s).segments);
+});
+
+test('a sentence asked for again while its aborted call winds down is asked anew', async () => {
+    const s = sentence('s1');
+    // Like fetch, the abort lands a little after it is asked for.
+    callLlm.mockImplementationOnce((_, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () =>
+        setTimeout(() => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), 5))));
+    callLlm.mockResolvedValue(JSON.stringify({ sentences: [rewriteOf(s)] }));
+    const owner = start({ sentences: [s] });
+    await tick();
+    await tick();
+    owner.cancel();
+    const again = await run({ sentences: [{ ...s, id: 'again' }] });
+    expect(again.rewrites.again).toEqual(rewriteOf(s).segments);
+    await owner.done;
+});
+
+test('sentences asked for again while their call aborts go ahead of older queued work', async () => {
+    const calls = holdCalls();
+    const busy = Array.from({ length: 5 }, (_, i) => start({ sentences: [sentence(`b${i}`)] }));
+    await tick();
+    const s = sentence('s1');
+    callLlm.mockImplementationOnce((_, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () =>
+        setTimeout(() => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), 5))));
+    const owner = start({ sentences: [s] });
+    await tick();
+    await tick();
+    const later = start({ sentences: [sentence('later')] });
+    await tick();
+    owner.cancel();
+    const again = start({ sentences: [{ ...s, id: 'again' }] });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(calls.at(-1).ids).toEqual(['s1']);
+    await releaseAll(calls);
+    await Promise.all([...busy.map(b => b.done), owner.done, later.done, again.done]);
 });
 
 test('the latest request and on-screen sentences get free slots first', async () => {

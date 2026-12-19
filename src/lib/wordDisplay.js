@@ -1,18 +1,7 @@
 // Functions for displaying and speaking words
 
 /**
- * Get the display text for a word based on the display rules
- * @param {Object} wordData - The word data object
- * @param {Object} settings - Language settings (e.g., minKanjiViews, showKanji)
- * @returns {string} HTML string with proper formatting
- */
-export function getDisplayText(wordData, settings = {}) {
-    const parts = getDisplayParts(wordData, settings);
-    return parts.reading ? `<ruby>${parts.base}<rt>${parts.reading}</rt></ruby>` : parts.text;
-}
-
-/**
- * Structured form of getDisplayText, for building DOM without HTML strings.
+ * How a word shows: plain text, or a base with its reading as furigana.
  * @returns {{text: string} | {base: string, reading: string}}
  */
 export function getDisplayParts(wordData, settings = {}) {
@@ -66,7 +55,6 @@ export function speakWord(text, lang) {
     
     // Get available voices
     const voices = window.speechSynthesis.getVoices();
-    console.log('Available voices:', voices.map(v => `${v.name} (${v.lang})`));
     
     // Try to find the best matching voice
     let voice = voices.find(v => v.lang === lang) ||                  // Exact match
@@ -74,11 +62,9 @@ export function speakWord(text, lang) {
                voices.find(v => v.lang.startsWith(lang.split('-')[0])); // Base language match
                
     if (voice) {
-        console.log('Selected voice:', voice.name, voice.lang);
         utterance.voice = voice;
         utterance.lang = voice.lang;
     } else {
-        console.log('No matching voice found for', lang, 'using default');
         utterance.lang = lang;
     }
 
@@ -89,8 +75,3 @@ export function speakWord(text, lang) {
 
     window.speechSynthesis.speak(utterance);
 }
-
-// Initialize voices when they're loaded
-window.speechSynthesis.onvoiceschanged = () => {
-    console.log('Voices loaded:', window.speechSynthesis.getVoices().length);
-}; 

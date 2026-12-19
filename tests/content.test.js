@@ -191,6 +191,21 @@ describe('DOM bookkeeping', () => {
         expect(takeText(p)).toEqual(taken);
     });
 
+    test('text in boxless display: contents wrappers belongs to the nearest boxed ancestor', () => {
+        document.body.innerHTML = '<p>I <x-a style="display: contents">eat <x-b style="display: contents">a <i>fish</i></x-b></x-a>.</p>';
+        resetProcessed();
+        expect(textHolders(document.body).map(el => el.tagName)).toEqual(['P', 'I']);
+        const p = document.querySelector('p');
+        expect(textHolders(document.querySelector('x-b').firstChild)).toEqual([p, document.querySelector('i')]);
+        expect(takeText(p).map(n => n.nodeValue)).toEqual(['I ', 'eat ', 'a ', '.']);
+    });
+
+    test('text in hidden boxless wrappers is not taken', () => {
+        document.body.innerHTML = '<p>I <x-a style="display: contents; visibility: hidden">secret</x-a>.</p>';
+        resetProcessed();
+        expect(takeText(document.querySelector('p')).map(n => n.nodeValue)).toEqual(['I ', '.']);
+    });
+
     test('restoreOriginals puts the page text back', () => {
         const { jobs } = setup('<p>I eat fish.</p>');
         renderNode(jobs[0].node, piecesFor(jobs[0], {}), ctx());

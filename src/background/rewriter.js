@@ -27,13 +27,26 @@ import {
 const BATCH_CHARS = 300;
 const MAX_PARALLEL = 6;
 const MAX_RETRIES = 3;
-const RETRY_DELAY_MS = 100;
+const RETRY_DELAY_MS = 500;
+// Long waits would outlive the service worker's idle timeout.
+const MAX_RETRY_DELAY_MS = 10000;
 
 /** OpenWebUI usually runs locally without a key; every provider needs a model. */
 export const llmConfigured = settings =>
     Boolean(settings.llmModel) && Boolean(settings.apiKey || settings.llmProvider === 'openwebui');
 
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const sleep = (ms, signal) => new Promise((resolve, reject) => {
+    const abort = () => {
+        clearTimeout(timer);
+        reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+    };
+    if (signal.aborted) return abort();
+    const timer = setTimeout(() => {
+        signal.removeEventListener('abort', abort);
+        resolve();
+    }, ms);
+    signal.addEventListener('abort', abort, { once: true });
+});
 const estimateTokens = chars => Math.ceil(chars / 4);
 
 const batchByChars = sentences => {
@@ -53,8 +66,6 @@ const batchByChars = sentences => {
     return batches;
 };
 
-class NonRetryableError extends Error {}
-
 const rewriteBatch = async (batch, { vocab, lang, level, settings }, signal) => {
     const system = rewriteSystemPrompt(level);
     const prompt = buildRewritePrompt(batch, vocab, lang);
@@ -63,7 +74,7 @@ const rewriteBatch = async (batch, { vocab, lang, level, settings }, signal) => 
         estimateTokens(system.length + prompt.length),
         estimateTokens(prompt.length * 2)
     );
-    if (!limit.allowed) throw new NonRetryableError(limit.reason);
+    if (!limit.allowed) throw new Error(limit.reason);
     try {
         return parseRewrites(await callLlm(settings, { system, prompt, schema: REWRITE_SCHEMA, signal }), batch, level, vocab, lang);
     } finally {
@@ -73,16 +84,17 @@ const rewriteBatch = async (batch, { vocab, lang, level, settings }, signal) => 
 
 const isTimeout = err => err?.name === 'TimeoutError';
 const isAbort = err => err?.name === 'AbortError';
-// Timeouts get one retry of their own, as two smaller batches.
-const retryable = err => !(err instanceof NonRetryableError) && !isTimeout(err) && !isAbort(err);
 
+// Timeouts get one retry of their own, as two smaller batches.
 const rewriteWithRetries = async (batch, context, signal) => {
     for (let attempt = 1; ; attempt++) {
         try {
             return await rewriteBatch(batch, context, signal);
         } catch (err) {
-            if (!retryable(err) || attempt >= MAX_RETRIES) throw err;
-            await sleep(RETRY_DELAY_MS * 2 ** attempt);
+            const delay = err.retryAfterMs ?? RETRY_DELAY_MS * 2 ** attempt;
+            // Retrying before the provider's retry-after would only be refused again.
+            if (!err.retryable || attempt >= MAX_RETRIES || delay > MAX_RETRY_DELAY_MS) throw err;
+            await sleep(delay, signal);
         }
     }
 };
@@ -123,7 +135,7 @@ const runTask = async task => {
     task.controller = new AbortController();
 
     const rewrites = {};
-    let retrying = false;
+    let requeued = [];
     try {
         request.called = true;
         const parsed = await rewriteWithRetries(batch, request.context, task.controller.signal);
@@ -138,22 +150,25 @@ const runTask = async task => {
         });
     } catch (err) {
         if (isTimeout(err) && !task.retry) {
-            retrying = true;
+            requeued = batch;
             const half = Math.ceil(batch.length / 2);
             const halves = batch.length > 1 ? [batch.slice(0, half), batch.slice(half)] : [batch];
             enqueue(halves.map(part => ({ batch: part, request, visible, retry: true })));
-        } else if (!isAbort(err)) {
+        } else if (isAbort(err)) {
+            // Someone may have asked for these again while the abort landed.
+            requeued = batch.filter(s => isWanted(s.cacheKey));
+            // Whoever re-asked is most likely looking at them.
+            if (requeued.length) enqueue([{ ...task, batch: requeued, visible: true }]);
+        } else {
             console.error('Rewrite batch failed, using local replacement:', err);
             request.failure = err.message;
         }
     } finally {
-        if (!retrying) {
-            batch.forEach(s => {
-                settlePending(s.cacheKey, null);
-                rewrites[s.id] ??= null;
-            });
-            request.send(rewrites);
-        }
+        batch.filter(s => !requeued.includes(s)).forEach(s => {
+            settlePending(s.cacheKey, null);
+            rewrites[s.id] ??= null;
+        });
+        request.send(rewrites);
     }
 };
 
@@ -193,11 +208,7 @@ export async function handleRewrite({ sentences, vocab, lang, grammarLevel }, ch
         done: new Promise(resolve => { finished = resolve; }),
         taskDone: () => --request.tasks || finished(),
     };
-    const keyed = sentences.map(s => ({ ...s, cacheKey: rewriteKey(s.text, s.candidates, level, vocab) }));
-    channel.onCancel?.(ids => {
-        keyed.filter(s => !ids || ids.includes(s.id)).forEach(s => unwant(s.cacheKey, request));
-        abortUnwanted();
-    });
+    const keyed = sentences.map(s => ({ ...s, cacheKey: rewriteKey(s.text, s.candidates, level, vocab, lang) }));
 
     const cached = {};
     const waiting = [];
@@ -207,6 +218,11 @@ export async function handleRewrite({ sentences, vocab, lang, grammarLevel }, ch
         if (hit) cached[s.id] = hit;
         else if (claimPending(s.cacheKey, request)) toFetch.push(s);
         else waiting.push(getPending(s.cacheKey).then(segments => send({ [s.id]: segments })));
+    });
+    // After the claims, so cancels replayed on registration have wanters to remove.
+    channel.onCancel?.(ids => {
+        keyed.filter(s => !ids || ids.includes(s.id)).forEach(s => unwant(s.cacheKey, request));
+        abortUnwanted();
     });
     send(cached);
 

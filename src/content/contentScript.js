@@ -113,6 +113,7 @@ const request = items => {
     ports.add(port);
     const rewrites = {};
     const waiting = new Set(jobs);
+    let connected = true;
     const close = () => {
         ports.delete(port);
         port.disconnect();
@@ -132,7 +133,7 @@ const request = items => {
             const stillWanted = new Set([...waiting].flatMap(job => job.parts.map(p => p.id)));
             const ids = [...new Set(dropped.flatMap(job => job.parts.map(p => p.id)))]
                 .filter(id => !stillWanted.has(id) && !(id in rewrites));
-            if (ids.length) port.postMessage({ type: 'CANCEL', ids });
+            if (ids.length && connected) port.postMessage({ type: 'CANCEL', ids });
             releaseText(dropped.map(job => job.node));
             const state = holders.get(el);
             if (state) Object.assign(state, { nodes: null, request: null, jobs: null });
@@ -157,6 +158,7 @@ const request = items => {
     });
     // Unanswered text (the background restarted) goes back to being watched, to be asked again.
     port.onDisconnect.addListener(() => {
+        connected = false;
         ports.delete(port);
         const orphans = new Set([...waiting].map(job => ownerOf.get(job.node)));
         orphans.forEach(el => {

@@ -16,7 +16,7 @@ global.browser = {
 };
 
 const mockWordDisplay = {
-    getDisplayText: jest.fn(data => data.native),
+    getDisplayParts: jest.fn(data => ({ text: data.native })),
     formatTooltip: jest.fn(data => data.native),
     speakWord: jest.fn()
 };
@@ -375,7 +375,7 @@ describe('DOM Functions', () => {
                 </div>
             `;
             wordList = document.getElementById('wordList');
-            mockWordDisplay.getDisplayText.mockImplementation(data => data.native);
+            mockWordDisplay.getDisplayParts.mockImplementation(data => ({ text: data.native }));
             mockWordDisplay.formatTooltip.mockImplementation(data => data.native);
         });
 
@@ -398,7 +398,7 @@ describe('DOM Functions', () => {
         });
 
         test('renders furigana as ruby elements', () => {
-            mockWordDisplay.getDisplayText.mockImplementation(d => `<ruby>${d.native}<rt>${d.ruby}</rt></ruby>`);
+            mockWordDisplay.getDisplayParts.mockImplementation(d => ({ base: d.native, reading: d.ruby }));
             renderWords('ja', kanjiData);
             const ruby = wordList.querySelector('ruby');
             expect(ruby.firstChild.textContent).toBe('漢字');
@@ -406,7 +406,7 @@ describe('DOM Functions', () => {
         });
 
         test('treats word data as text, not HTML', () => {
-            mockWordDisplay.getDisplayText.mockImplementation(d => `<ruby>${d.native}<rt>${d.ruby}</rt></ruby>`);
+            mockWordDisplay.getDisplayParts.mockImplementation(d => ({ base: d.native, reading: d.ruby }));
             renderWords('ja', { words: { [XSS]: { native: XSS, ruby: XSS } }, settings: {} });
 
             expect(document.querySelector('img')).toBeNull();
