@@ -121,22 +121,26 @@ const answerButton = (className, label, title, onClick) => {
     return button;
 };
 
-const tooltip = (original, entry, spoken, key, sentence, ctx) => {
+/** Explains what the page shows: `shown` {native, ruby?}, and the entry when they differ. */
+const tooltip = (original, entry, shown, key, sentence, ctx) => {
     const tip = el('span', 'language-lens-tooltip');
     tip.appendChild(el('span', 'language-lens-tooltip-original', original));
     const item = el('span', 'language-lens-translation-item');
     const reading = el('span', 'language-lens-translation-reading');
-    reading.appendChild(displayElement(entry.ruby ? { base: entry.native, reading: entry.ruby } : { text: entry.native }));
+    reading.appendChild(displayElement(shown.ruby ? { base: shown.native, reading: shown.ruby } : { text: shown.native }));
     item.appendChild(reading);
     const speak = el('span', 'language-lens-speak-icon');
     speak.appendChild(speakerIcon());
     speak.addEventListener('click', e => {
         e.preventDefault();
         e.stopPropagation();
-        ctx.onSpeak(key, spoken);
+        ctx.onSpeak(key, shown.native);
     });
     item.appendChild(speak);
     tip.appendChild(item);
+    if (shown.native !== entry.native) {
+        tip.appendChild(el('span', 'language-lens-entry', `← ${entry.native}${entry.ruby ? ` (${entry.ruby})` : ''}`));
+    }
     const answers = el('span', 'language-lens-answers');
     answers.appendChild(answerButton('language-lens-knew', '✓ knew it', 'I knew this word', () => ctx.onKnew(key)));
     answers.appendChild(answerButton('language-lens-wrong', '✗ wrong here', 'The word doesn\'t fit this sentence: show it in English', () => {
@@ -158,7 +162,7 @@ const wordElement = (key, original, form, sentence, ctx) => {
     const span = el('span', 'language-lens-word');
     span.dataset.key = key;
     span.appendChild(displayElement(getDisplayParts(shown, ctx.settings)));
-    span.appendChild(tooltip(original, entry, form.native, key, sentence, ctx));
+    span.appendChild(tooltip(original, entry, { native: form.native, ruby: reading }, key, sentence, ctx));
     span.addEventListener('mouseenter', () => {
         endHover();
         hovering = { key, el: span, since: Date.now(), answered: false, ctx };

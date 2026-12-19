@@ -227,6 +227,41 @@ describe('DOM bookkeeping', () => {
         expect(document.querySelector('p').innerHTML).toBe('I eat fish. You eat.');
     });
 
+    describe('the tooltip explains the form on the page', () => {
+        const people = { people: { native: '人', ruby: 'ひと' } };
+        const render = seg => {
+            document.body.innerHTML = '<p>Many people.</p>';
+            const c = ctx({ words: { ...words, ...people } });
+            renderNode(document.querySelector('p').firstChild, [
+                { start: 0, end: 12, segments: [{ t: 'Many ' }, { w: 'people', ...seg }, { t: '.' }], candidates: [{ key: 'people', surface: 'people' }] },
+            ], c);
+            const tip = document.querySelector('.language-lens-tooltip');
+            return { c, tip, word: document.querySelector('.language-lens-word') };
+        };
+        const rubyText = el => [...el.querySelectorAll('ruby')].map(r => `${r.firstChild.textContent}/${r.querySelector('rt').textContent}`);
+
+        test('an inflected form shows itself with its own reading, the entry underneath; speaking says the form', () => {
+            const { c, tip, word } = render({ native: '人々', reading: 'ひとびと' });
+            expect(rubyText(tip.querySelector('.language-lens-translation-reading'))).toEqual(['人々/ひとびと']);
+            expect(tip.querySelector('.language-lens-entry').textContent).toBe('← 人 (ひと)');
+            expect(rubyText(word.firstChild.parentNode).slice(0, 1)).toEqual(['人々/ひとびと']);
+            tip.querySelector('.language-lens-speak-icon').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+            expect(c.onSpeak).toHaveBeenCalledWith('people', '人々');
+        });
+
+        test('the dictionary form itself has no entry line', () => {
+            const { tip } = render({ native: '人', reading: 'ひと' });
+            expect(rubyText(tip.querySelector('.language-lens-translation-reading'))).toEqual(['人/ひと']);
+            expect(tip.querySelector('.language-lens-entry')).toBeNull();
+        });
+
+        test('a form without a reading of its own shows no furigana', () => {
+            const { tip } = render({ native: 'ひとびと', reading: 'ひとびと' });
+            expect(tip.querySelector('.language-lens-translation-reading').textContent).toBe('ひとびと');
+            expect(tip.querySelector('.language-lens-entry').textContent).toBe('← 人 (ひと)');
+        });
+    });
+
     describe('hovering', () => {
         let c;
         let word;
