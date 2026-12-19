@@ -123,6 +123,23 @@ test('replaces words end to end and re-renders on vocabulary changes', async () 
     expect(visible(p)).toBe('I 食べる. 猫 食べる too.');
 });
 
+test('a sentence through links and emphasis goes out whole and comes back with its markup', async () => {
+    document.body.innerHTML = '<p>I <a href="/x">eat</a> <b>fish</b> today.</p>';
+    await start();
+    const p = document.querySelector('p');
+    expect(requestedTexts()).toEqual(['I eat fish today.']);
+    expect(visible(p)).toBe('I 食べる 魚 today.');
+    expect(p.querySelector('a[href="/x"] .language-lens-word')).not.toBeNull();
+    expect(p.querySelector('b .language-lens-word')).not.toBeNull();
+    p.querySelector('.language-lens-wrong').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    expect(visible(p)).toBe('I eat fish today.');
+    expect(browser.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'MARK_BAD_REWRITE', sentence: 'I eat fish today.' }));
+
+    p.appendChild(document.createTextNode(' Cats eat too.'));
+    await settle();
+    expect(requestedTexts()).toContain('Cats eat too.');
+});
+
 test('wrong here shows the sentence in English, records it, and that word is never offered for it again', async () => {
     document.body.innerHTML = '<p>I eat fish.</p>';
     await start();
@@ -234,6 +251,24 @@ test('English stays until the answer comes, however long it takes', async () => 
     expect(visible(document.querySelector('p'))).toBe('I eat.');
     answer();
     expect(visible(document.querySelector('p'))).toBe('I 食べる.');
+});
+
+test('text added to a block while its answer is pending is asked for once that answer is in', async () => {
+    let answer;
+    const real = (port, { sentences, vocab }) => {
+        port.deliver({ type: 'PARTIAL_RESULT', rewrites: Object.fromEntries(sentences.map(s => [s.id, rewriteAll(s, vocab)])) });
+        port.deliver({ type: 'TRANSLATION_COMPLETE' });
+    };
+    reply = (port, payload) => { answer = () => real(port, payload); };
+    document.body.innerHTML = '<p>I eat.</p>';
+    await start();
+    document.querySelector('p').appendChild(document.createElement('i')).textContent = ' We eat fish.';
+    await settle();
+    reply = real;
+    answer();
+    await settle();
+    expect(requestedTexts()).toEqual(['I eat.', 'We eat fish.']);
+    expect(visible(document.querySelector('p'))).toBe('I 食べる. We 食べる 魚.');
 });
 
 test('text out of range is done once it has been in range for a moment, also after vocabulary changes', async () => {

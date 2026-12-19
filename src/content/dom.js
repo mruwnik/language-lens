@@ -21,13 +21,36 @@ const skipElement = el =>
     || (el.hasAttribute('contenteditable') && el.getAttribute('contenteditable') !== 'false');
 
 const isElement = n => n?.nodeType === Node.ELEMENT_NODE;
-// display: contents elements have no box, so the observer never reports them: their text
-// belongs to the nearest ancestor with one.
-const boxless = el => getComputedStyle(el).display === 'contents';
-const ownText = el => [...el.childNodes].flatMap(n => {
-    if (n.nodeType === Node.TEXT_NODE) return !processed.has(n) && n.nodeValue.trim() ? [n] : [];
-    return isElement(n) && !skipElement(n) && boxless(n) && getComputedStyle(n).visibility !== 'hidden' ? ownText(n) : [];
-});
+// Inline and boxless (display: contents) elements are part of their block's text: a sentence
+// runs through links and emphasis. jsdom reports '' for inline.
+const REPLACED = new Set(['BR', 'IMG', 'SVG', 'VIDEO', 'AUDIO', 'IFRAME', 'CANVAS', 'OBJECT', 'EMBED', 'PICTURE', 'MATH', 'BUTTON']);
+const inFlow = el => ['inline', '', 'contents'].includes(getComputedStyle(el).display) && !REPLACED.has(el.tagName.toUpperCase());
+// Inline code is read as part of its sentence, but never changed.
+const OPAQUE = new Set(['CODE', 'KBD', 'SAMP']);
+
+/**
+ * The element's unprocessed inline text, as runs: text nodes (and strings, for inline code)
+ * in reading order. Line breaks, blocks, hidden or replaced elements, our own output and
+ * text already taken end a run.
+ */
+const ownRuns = el => {
+    const runs = [[]];
+    const end = () => {
+        if (runs.at(-1).length) runs.push([]);
+    };
+    const walk = parent => parent.childNodes.forEach(n => {
+        if (n.nodeType === Node.TEXT_NODE) {
+            if (processed.has(n)) end();
+            else runs.at(-1).push(n);
+        } else if (isElement(n)) {
+            if (OPAQUE.has(n.tagName) && inFlow(n)) runs.at(-1).push(n.textContent);
+            else if (skipElement(n) || !inFlow(n) || getComputedStyle(n).visibility === 'hidden') end();
+            else walk(n);
+        }
+    });
+    walk(el);
+    return runs.filter(run => run.some(p => typeof p !== 'string' && p.nodeValue.trim()));
+};
 
 /**
  * Elements under root with unprocessed text of their own, to be watched until they are in
@@ -35,11 +58,11 @@ const ownText = el => [...el.childNodes].flatMap(n => {
  */
 export const textHolders = root => {
     let start = root?.nodeType === Node.TEXT_NODE ? root.parentElement : root;
-    while (isElement(start) && start.parentElement && boxless(start)) start = start.parentElement;
-    // Roots can be nodes added later deep inside editors or code blocks.
+    // Roots can be nodes added later deep inside editors or code blocks, or our own output.
     for (let el = start; el; el = el.parentElement) {
         if (!isElement(el) || skipElement(el)) return [];
     }
+    while (start?.parentElement && inFlow(start)) start = start.parentElement;
     const holders = [];
     const walk = el => {
         if (skipElement(el)) return;
@@ -50,19 +73,22 @@ export const textHolders = root => {
         }
         // Hidden-but-laid-out elements would look in view while showing nothing.
         if (style.visibility === 'hidden') return;
-        if (style.display !== 'contents' && ownText(el).length) holders.push(el);
+        if (!inFlow(el) && ownRuns(el).length) holders.push(el);
         [...el.children].forEach(walk);
     };
     if (start) walk(start);
     return holders;
 };
 
-/** The element's own unprocessed text nodes, now marked processed. */
+/** The element's own unprocessed inline text as runs (see ownRuns), its nodes now marked processed. */
 export const takeText = el => {
-    const nodes = ownText(el);
-    nodes.forEach(n => processed.add(n));
-    return nodes;
+    const runs = ownRuns(el);
+    runs.flat().forEach(n => typeof n !== 'string' && processed.add(n));
+    return runs;
 };
+
+/** Whether the element has inline text not taken yet. */
+export const hasText = el => ownRuns(el).length > 0;
 
 /** Makes text taken but not rendered available again. */
 export const releaseText = nodes => nodes.forEach(n => processed.delete(n));
@@ -236,31 +262,37 @@ const wordElement = (id, original, form, sentence, ctx) => {
     contexts.set(span, {
         sentence: sentence.text,
         surface: original,
-        offset: sentence.offsetOf(original),
+        offset: form.at ?? sentence.offsetOf(original),
         ...(reading && form.native === entry.native ? { reading } : {}),
     });
     ctx.onWord(span, id);
     return span;
 };
 
-// A rewritten sentence is wrapped, so "wrong here" can put just it back.
+// group (one per sentence on the page) -> how to put back each of its parts.
+const groups = new WeakMap();
+
+// A rewritten sentence is wrapped, per text node it spans, so "wrong here" can put just it back.
 const sentenceElement = (piece, english, ctx) => {
     const wrapper = el('span', 'language-lens-sentence');
+    const group = piece.group ?? {};
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(() => wrapper.replaceWith(document.createTextNode(english)));
     const sentence = {
-        text: english,
+        text: piece.sentence ?? english,
         fromLlm: true,
-        revert: () => wrapper.replaceWith(document.createTextNode(english)),
+        revert: () => groups.get(group).forEach(revert => revert()),
         offsetOf: surface => piece.start + Math.max(0, english.toLowerCase().indexOf(surface.toLowerCase())),
     };
-    const unused = [...piece.candidates];
+    const unused = [...(piece.candidates ?? [])];
     piece.segments.forEach(seg => {
         if (seg.t !== undefined) {
             wrapper.appendChild(document.createTextNode(seg.t));
         } else if (seg.g !== undefined) {
             wrapper.appendChild(el('span', 'language-lens-grammar', seg.g));
         } else if (ctx.items[seg.item]) {
-            const idx = unused.findIndex(c => c.key === seg.w);
-            const original = idx >= 0 ? unused.splice(idx, 1)[0].surface : seg.w;
+            const idx = seg.surface === undefined ? unused.findIndex(c => c.key === seg.w) : -1;
+            const original = seg.surface ?? (idx >= 0 ? unused.splice(idx, 1)[0].surface : seg.w);
             wrapper.appendChild(wordElement(seg.item, original, seg, sentence, ctx));
         }
     });
@@ -277,7 +309,7 @@ const fallbackElement = (piece, text, ctx) => {
     const entry = ctx.items[id];
     const around = splitSentences(text).find(s => s.start <= piece.start && piece.end <= s.end);
     const sentence = {
-        text: around?.text ?? surface,
+        text: piece.sentence ?? around?.text ?? surface,
         fromLlm: false,
         revert: () => span.replaceWith(document.createTextNode(surface)),
         offsetOf: () => piece.start,

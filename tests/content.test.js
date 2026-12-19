@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals';
 import { textHolders, takeText, releaseText, renderNode, restoreOriginals, resetProcessed, endHover, wordContext } from '../src/content/dom.js';
-import { planNodes, piecesFor } from '../src/content/pipeline.js';
+import { planRuns, piecesFor } from '../src/content/pipeline.js';
 import { createSeenTracker } from '../src/content/seen.js';
 import { buildMatcher } from '../src/lib/textProcessing.js';
 import { japaneseDictionary } from '../src/lib/defaultDictionaries.js';
@@ -26,7 +26,8 @@ const callbacks = () => ({
     onSpeak: jest.fn(),
 });
 
-const collectTextNodes = root => textHolders(root).flatMap(takeText);
+const collectRuns = root => textHolders(root).flatMap(takeText);
+const renderJob = (job, rewrites, c) => piecesFor(job, rewrites).forEach((pieces, node) => renderNode(node, pieces, c));
 
 const visibleText = el => {
     const clone = el.cloneNode(true);
@@ -37,8 +38,7 @@ const visibleText = el => {
 const setup = (html, rank = () => 0) => {
     document.body.innerHTML = html;
     resetProcessed();
-    const nodes = collectTextNodes(document.body);
-    return planNodes(nodes, buildMatcher(Object.keys(words)), rank);
+    return planRuns(collectRuns(document.body), buildMatcher(Object.keys(words)), rank);
 };
 
 describe('local fallback', () => {
@@ -69,9 +69,9 @@ describe('local fallback', () => {
     const fallbackRender = (text, rank) => {
         document.body.innerHTML = `<p>${text}</p>`;
         resetProcessed();
-        const { jobs } = planNodes(collectTextNodes(document.body), buildMatcher(Object.keys(dictionary)), rank);
+        const { jobs } = planRuns(collectRuns(document.body), buildMatcher(Object.keys(dictionary)), rank);
         const c = ctx({ words: dictionary });
-        jobs.forEach(job => renderNode(job.node, piecesFor(job, {}), c));
+        jobs.forEach(job => renderJob(job, {}, c));
         return c.onWord.mock.calls.map(([, key]) => key);
     };
 
@@ -120,7 +120,7 @@ describe('local fallback', () => {
 describe('review card context', () => {
     test('a word\'s sentence is the whole sentence of its block, across inline markup and other words', () => {
         document.body.innerHTML = '<p>Cats <i>sleep</i>. Now you can eat in weeks what <b>took</b> years, if you eat. Next.</p>';
-        const holders = textHolders(document.body).flatMap(takeText);
+        const holders = textHolders(document.body).flatMap(takeText).flat();
         const middle = holders.find(n => n.data.includes('you can eat'));
         const at = middle.data.indexOf('you');
         renderNode(middle, [
@@ -143,7 +143,7 @@ describe('review card context', () => {
 });
 
 describe('density', () => {
-    test('at most 2 candidates per sentence and 4 per node, least-seen first, in text order', () => {
+    test('at most 2 candidates per sentence and 4 per block, least-seen first, in text order', () => {
         const rank = key => ({ cat: 0, you: 1, eat: 2 })[key];
         const { sentences, jobs } = setup('<p>You eat cats. You eat cats. You eat cats.</p><p>Cats eat you.</p>', rank);
         const [first, second] = jobs;
@@ -163,7 +163,7 @@ describe('LLM rewrites', () => {
             [sentences[0].id]: [{ w: 'you', item: 'you', native: 'あなた', reading: '' }, { g: 'は' }, { t: ' ate.' }],
             [sentences[1].id]: [{ t: 'The ' }, { w: 'cat', item: 'cat', native: '猫', reading: 'ねこ' }, { t: ' sat.' }],
         };
-        renderNode(jobs[0].node, piecesFor(jobs[0], rewrites), ctx());
+        renderJob(jobs[0], rewrites, ctx());
         expect(visibleText(document.querySelector('p'))).toBe('あなたは ate. The 猫 sat.');
         expect(document.querySelector('.language-lens-grammar').textContent).toBe('は');
         const originals = [...document.querySelectorAll('.language-lens-tooltip-original')].map(n => n.textContent);
@@ -174,7 +174,7 @@ describe('LLM rewrites', () => {
         const { jobs, sentences } = setup('<p>I eat. The cat sat.</p>');
         jobs[0].parts[0].fallback = sentences[0].candidates[0];
         const rewrites = { [sentences[0].id]: null, [sentences[1].id]: [{ t: 'The cat sat.' }] };
-        renderNode(jobs[0].node, piecesFor(jobs[0], rewrites), ctx());
+        renderJob(jobs[0], rewrites, ctx());
         expect(visibleText(document.querySelector('p'))).toBe('I 食べる. The cat sat.');
     });
 
@@ -182,7 +182,7 @@ describe('LLM rewrites', () => {
         const { jobs, sentences } = setup('<p>&lt;img src=x onerror=alert(1)&gt; I eat.</p>');
         const evil = '<img src=x onerror=alert(2)>';
         const rewrites = { [sentences[0].id]: [{ t: '<img src=x onerror=alert(1)> I ' }, { w: 'eat', item: 'eat', native: evil, reading: evil }, { t: '.' }] };
-        renderNode(jobs[0].node, piecesFor(jobs[0], rewrites), ctx({ words: { ...words, eat: { native: evil, ruby: evil } } }));
+        renderJob(jobs[0], rewrites, ctx({ words: { ...words, eat: { native: evil, ruby: evil } } }));
         expect(document.querySelectorAll('img')).toHaveLength(0);
         expect(document.querySelector('p').textContent).toContain('<img src=x onerror=alert(1)>');
     });
@@ -192,9 +192,9 @@ describe('DOM bookkeeping', () => {
     test('our own output and code are never collected again', () => {
         const { jobs } = setup('<p>I eat.</p><code>eat()</code><script>eat</script>');
         expect(jobs).toHaveLength(1);
-        renderNode(jobs[0].node, piecesFor(jobs[0], {}), ctx());
+        renderJob(jobs[0], {}, ctx());
         resetProcessed();
-        expect(collectTextNodes(document.body)).toEqual([]);
+        expect(collectRuns(document.body)).toEqual([]);
     });
 
     test('text added later under editable or code elements is skipped', () => {
@@ -204,40 +204,41 @@ describe('DOM bookkeeping', () => {
         document.querySelector('b').appendChild(typed);
         const code = document.createTextNode('eat()');
         document.querySelector('pre span').appendChild(code);
-        expect(collectTextNodes(typed)).toEqual([]);
-        expect(collectTextNodes(document.querySelector('pre span'))).toEqual([]);
+        expect(collectRuns(typed)).toEqual([]);
+        expect(collectRuns(document.querySelector('pre span'))).toEqual([]);
     });
 
     test('holders are the elements with text of their own, plus undisplayed ones', () => {
-        document.body.innerHTML = '<div><p>I <b>eat</b>.</p><section style="display: none"><p>x</p></section><span> </span></div>';
+        document.body.innerHTML = '<div><p>I <b>eat</b>.<br>Yes.</p><section style="display: none"><p>x</p></section><span> </span></div>';
         resetProcessed();
-        expect(textHolders(document.body).map(el => el.tagName)).toEqual(['P', 'B', 'SECTION']);
+        expect(textHolders(document.body).map(el => el.tagName)).toEqual(['P', 'SECTION']);
         const p = document.querySelector('p');
         const taken = takeText(p);
-        expect(taken.map(n => n.nodeValue)).toEqual(['I ', '.']);
+        // A line break ends a run.
+        expect(taken.map(run => run.map(n => n.nodeValue))).toEqual([['I ', 'eat', '.'], ['Yes.']]);
         expect(takeText(p)).toEqual([]);
-        releaseText(taken);
+        releaseText(taken.flat());
         expect(takeText(p)).toEqual(taken);
     });
 
     test('text in boxless display: contents wrappers belongs to the nearest boxed ancestor', () => {
         document.body.innerHTML = '<p>I <x-a style="display: contents">eat <x-b style="display: contents">a <i>fish</i></x-b></x-a>.</p>';
         resetProcessed();
-        expect(textHolders(document.body).map(el => el.tagName)).toEqual(['P', 'I']);
+        expect(textHolders(document.body).map(el => el.tagName)).toEqual(['P']);
         const p = document.querySelector('p');
-        expect(textHolders(document.querySelector('x-b').firstChild)).toEqual([p, document.querySelector('i')]);
-        expect(takeText(p).map(n => n.nodeValue)).toEqual(['I ', 'eat ', 'a ', '.']);
+        expect(textHolders(document.querySelector('x-b').firstChild)).toEqual([p]);
+        expect(takeText(p).flat().map(n => n.nodeValue)).toEqual(['I ', 'eat ', 'a ', 'fish', '.']);
     });
 
     test('text in hidden boxless wrappers is not taken', () => {
         document.body.innerHTML = '<p>I <x-a style="display: contents; visibility: hidden">secret</x-a>.</p>';
         resetProcessed();
-        expect(takeText(document.querySelector('p')).map(n => n.nodeValue)).toEqual(['I ', '.']);
+        expect(takeText(document.querySelector('p')).map(run => run.map(n => n.nodeValue))).toEqual([['I '], ['.']]);
     });
 
     test('restoreOriginals puts the page text back', () => {
         const { jobs } = setup('<p>I eat fish.</p>');
-        renderNode(jobs[0].node, piecesFor(jobs[0], {}), ctx());
+        renderJob(jobs[0], {}, ctx());
         restoreOriginals(document.body);
         expect(document.querySelector('p').innerHTML).toBe('I eat fish.');
     });
@@ -532,3 +533,111 @@ describe('seen tracking', () => {
         tracker.reset();
     });
 });
+
+describe('sentences across inline markup', () => {
+    const lib = { library: { native: '図書館', ruby: 'としょかん' }, book: { native: '本', ruby: 'ほん' }, eat: { native: '食べる', ruby: 'たべる' }, cat: { native: '猫', ruby: 'ねこ' } };
+    const plan = (html, keys = Object.keys(lib)) => {
+        document.body.innerHTML = html;
+        resetProcessed();
+        return planRuns(collectRuns(document.body), buildMatcher(keys), () => 0);
+    };
+    const LINKED = '<p>Last time I went to the <a href="/x">library</a> and saw a <b>good</b> book.</p>';
+
+    test('a block\'s inline text is one run; inline elements are not holders of their own', () => {
+        document.body.innerHTML = LINKED;
+        resetProcessed();
+        expect(textHolders(document.body).map(el => el.tagName)).toEqual(['P']);
+        const runs = takeText(document.querySelector('p'));
+        expect(runs.map(run => run.map(n => n.nodeValue))).toEqual([['Last time I went to the ', 'library', ' and saw a ', 'good', ' book.']]);
+    });
+
+    test('the LLM gets the whole sentence, with candidates in sentence offsets', () => {
+        const { sentences, jobs } = plan(LINKED);
+        expect(sentences).toHaveLength(1);
+        expect(sentences[0].text).toBe('Last time I went to the library and saw a good book.');
+        expect(sentences[0].candidates.map(c => [c.key, c.start])).toEqual([['library', 24], ['book', 47]]);
+        expect(jobs).toHaveLength(1);
+        expect(jobs[0].nodes).toHaveLength(5);
+    });
+
+    test('a rewrite renders back across the nodes, keeping links and formatting', () => {
+        const { sentences, jobs } = plan(LINKED);
+        const a = document.querySelector('a');
+        renderJob(jobs[0], { [sentences[0].id]: [
+            { t: 'Last time I went to the ' }, { w: 'library', item: 'library', native: '図書館', reading: 'としょかん', c: 0 },
+            { t: ' and saw a good ' }, { w: 'book', item: 'book', native: '本', reading: 'ほん', c: 1 }, { t: '.' },
+        ] }, ctx({ words: lib }));
+        const p = document.querySelector('p');
+        expect(visibleText(p)).toBe('Last time I went to the 図書館 and saw a good 本.');
+        expect(document.querySelector('a')).toBe(a);
+        expect(a.getAttribute('href')).toBe('/x');
+        expect(a.querySelector('.language-lens-word')).not.toBeNull();
+        expect(p.querySelector('b').textContent).toBe('good');
+    });
+
+    test('an identity rewrite leaves every element in place and the text unchanged', () => {
+        const { sentences, jobs } = plan(LINKED);
+        const before = [...document.querySelectorAll('p *')];
+        renderJob(jobs[0], { [sentences[0].id]: [{ t: sentences[0].text }] }, ctx({ words: lib }));
+        expect([...document.querySelectorAll('p a, p b')]).toEqual(before);
+        expect(visibleText(document.querySelector('p'))).toBe('Last time I went to the library and saw a good book.');
+        restoreOriginals(document.body);
+        expect(document.querySelector('p').innerHTML).toBe('Last time I went to the <a href="/x">library</a> and saw a <b>good</b> book.');
+    });
+
+    test('a dropped "doesn\'t" in another node from the verb is dropped there', () => {
+        const { sentences, jobs } = plan('<p>She <i>doesn\'t</i> eat meat.</p>');
+        renderJob(jobs[0], { [sentences[0].id]: [{ t: 'She ' }, { w: 'eat', item: 'eat', native: '食べない', reading: 'たべない', c: 0 }, { t: ' meat.' }] }, ctx({ words: lib }));
+        expect(visibleText(document.querySelector('p')).replace(/\s+/g, ' ')).toBe('She 食べない meat.');
+    });
+
+    test('a word split by markup stays English', () => {
+        expect(plan('<p>The <b>c</b>at sat.</p>').sentences).toEqual([]);
+    });
+
+    test('inline code is part of the sentence but never replaced', () => {
+        const { sentences } = plan('<p>Call <code>eat()</code> when you eat.</p>');
+        expect(sentences[0].text).toBe('Call eat() when you eat.');
+        expect(sentences[0].candidates.map(c => c.start)).toEqual([20]);
+    });
+
+    test('"wrong here" puts every node of the sentence back and reports the sentence the matcher saw', () => {
+        const { sentences, jobs } = plan(LINKED);
+        const c = ctx({ words: lib });
+        renderJob(jobs[0], { [sentences[0].id]: [
+            { t: 'Last time I went to the ' }, { w: 'library', item: 'library', native: '図書館', reading: 'としょかん', c: 0 },
+            { t: ' and saw a good ' }, { w: 'book', item: 'book', native: '本', reading: 'ほん', c: 1 }, { t: '.' },
+        ] }, c);
+        document.querySelectorAll('.language-lens-word')[1].querySelector('.language-lens-wrong').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        const p = document.querySelector('p');
+        expect(visibleText(p)).toBe('Last time I went to the library and saw a good book.');
+        expect(p.querySelector('.language-lens-word')).toBeNull();
+        expect(c.onWrongHere).toHaveBeenCalledWith('book', 'Last time I went to the library and saw a good book.', true);
+    });
+
+    test('a fallback word in a run reports the whole sentence', () => {
+        const { sentences, jobs } = plan('<p>We <i>really</i> eat fish.</p>', ['eat']);
+        jobs[0].parts[0].fallback = sentences[0].candidates[0];
+        const c = ctx({ words: lib });
+        renderJob(jobs[0], {}, c);
+        document.querySelector('.language-lens-wrong').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+        expect(c.onWrongHere).toHaveBeenCalledWith('eat', 'We really eat fish.', false);
+    });
+
+    test('the density budget covers the whole block, not each node', () => {
+        const html = `<p>${Array.from({ length: 4 }, () => 'I eat <a>cats</a>.').join(' ')}</p>`;
+        const { jobs } = plan(html, ['eat', 'cat']);
+        expect(jobs[0].parts.flatMap(part => part.candidates)).toHaveLength(4);
+    });
+
+    test('text added to an already rendered block is taken on its own; our containers never are', () => {
+        const { sentences, jobs } = plan('<p>I eat <a>fish</a>.</p>', ['eat']);
+        renderJob(jobs[0], { [sentences[0].id]: [{ t: 'I ' }, { w: 'eat', item: 'eat', native: '食べる', reading: '', c: 0 }, { t: ' fish.' }] }, ctx({ words: lib }));
+        const p = document.querySelector('p');
+        expect(textHolders(p.querySelector('.language-lens-container'))).toEqual([]);
+        const added = p.appendChild(document.createTextNode(' Cats eat too.'));
+        expect(textHolders(added)).toEqual([p]);
+        expect(takeText(p)).toEqual([[added]]);
+    });
+});
+

@@ -4,8 +4,8 @@ import { buildMatcher } from '../lib/textProcessing.js';
 import { loadVocab, onVocabChanged, recordEvents, eligibleKeys, flushEvents, isBlocked, markWrongHere, learnReading, recordReview, takeReviewSlot } from '../lib/vocab.js';
 import { speakWord } from '../lib/wordDisplay.js';
 import { shouldProcessDomain } from '../lib/settings.js';
-import { textHolders, takeText, releaseText, renderNode, restoreOriginals, resetProcessed, endHover, wordContext } from './dom.js';
-import { planNodes, piecesFor } from './pipeline.js';
+import { textHolders, takeText, hasText, releaseText, renderNode, restoreOriginals, resetProcessed, endHover, wordContext } from './dom.js';
+import { planRuns, piecesFor } from './pipeline.js';
 import { createSeenTracker } from './seen.js';
 import { createActiveTimer, pickReviewWords, showReviewCard, MIN_WORDS } from './reviewCard.js';
 
@@ -70,18 +70,18 @@ const finished = el => {
 const arrive = el => {
     if (!holders.has(el)) holders.set(el, {});
     const state = holders.get(el);
-    if (state.timer || state.nodes) return;
+    if (state.timer || state.runs) return;
     state.timer = setTimeout(() => {
         state.timer = null;
         // Undisplayed elements are watched as a whole until shown; then their parts are.
         watch(el);
-        const nodes = takeText(el);
-        if (!nodes.length) {
+        const runs = takeText(el);
+        if (!runs.length) {
             finished(el);
             return;
         }
-        state.nodes = nodes;
-        queued.set(el, nodes);
+        state.runs = runs;
+        queued.set(el, runs);
         flushTimer ??= setTimeout(flush, COALESCE_MS);
     }, DWELL_MS);
 };
@@ -92,8 +92,8 @@ const leave = el => {
     clearTimeout(state.timer);
     state.timer = null;
     if (queued.delete(el)) {
-        releaseText(state.nodes);
-        state.nodes = null;
+        releaseText(state.runs.flat());
+        state.runs = null;
     } else {
         state.request?.cancel(el);
     }
@@ -114,10 +114,10 @@ const flush = () => {
 };
 
 const request = items => {
-    const ownerOf = new Map(items.flatMap(([el, nodes]) => nodes.map(n => [n, el])));
-    const { jobs, sentences } = planNodes(items.flatMap(([, nodes]) => nodes), matcher, rank);
+    const ownerOf = new Map(items.flatMap(([el, runs]) => runs.map(run => [run, el])));
+    const { jobs, sentences } = planRuns(items.flatMap(([, runs]) => runs), matcher, rank);
     const jobsOf = new Map(items.map(([el]) => [el, new Set()]));
-    jobs.forEach(job => jobsOf.get(ownerOf.get(job.node)).add(job));
+    jobs.forEach(job => jobsOf.get(ownerOf.get(job.run)).add(job));
     items.forEach(([el]) => {
         if (!jobsOf.get(el).size) finished(el);
     });
@@ -140,10 +140,14 @@ const request = items => {
     };
     const jobDone = job => {
         waiting.delete(job);
-        const el = ownerOf.get(job.node);
+        const el = ownerOf.get(job.run);
         const mine = jobsOf.get(el);
         mine.delete(job);
-        if (!mine.size && holders.get(el)?.jobs === mine) finished(el);
+        if (!mine.size && holders.get(el)?.jobs === mine) {
+            finished(el);
+            // Text added while this was pending.
+            if (hasText(el)) nearby.observe(el);
+        }
         if (!waiting.size) close();
     };
     const self = {
@@ -154,9 +158,9 @@ const request = items => {
             const ids = [...new Set(dropped.flatMap(job => job.parts.map(p => p.id)))]
                 .filter(id => !stillWanted.has(id) && !(id in rewrites));
             if (ids.length && connected) port.postMessage({ type: 'CANCEL', ids });
-            releaseText(dropped.map(job => job.node));
+            releaseText(dropped.flatMap(job => job.nodes));
             const state = holders.get(el);
-            if (state) Object.assign(state, { nodes: null, request: null, jobs: null });
+            if (state) Object.assign(state, { runs: null, request: null, jobs: null });
             if (!waiting.size) close();
         },
     };
@@ -164,7 +168,7 @@ const request = items => {
         if (jobsOf.get(el).size) Object.assign(holders.get(el), { request: self, jobs: jobsOf.get(el) });
     });
 
-    // A node is rendered once, when all its sentences are answered, so offsets stay valid.
+    // A run is rendered once, when all its sentences are answered, so offsets stay valid.
     // Its English stays until then: null answers (definite failures) get the local fallback.
     port.onMessage.addListener(message => {
         if (message.type !== 'PARTIAL_RESULT') return;
@@ -172,7 +176,8 @@ const request = items => {
         const ctx = renderContext();
         [...waiting].forEach(job => {
             if (!job.parts.every(p => p.id in rewrites)) return;
-            if (job.node.nodeValue === job.text && job.node.parentNode) renderNode(job.node, piecesFor(job, rewrites), ctx);
+            const intact = job.nodes.every((node, i) => node.nodeValue === job.texts[i] && node.parentNode);
+            if (intact) piecesFor(job, rewrites).forEach((pieces, node) => renderNode(node, pieces, ctx));
             jobDone(job);
         });
     });
@@ -180,7 +185,7 @@ const request = items => {
     port.onDisconnect.addListener(() => {
         connected = false;
         ports.delete(port);
-        const orphans = new Set([...waiting].map(job => ownerOf.get(job.node)));
+        const orphans = new Set([...waiting].map(job => ownerOf.get(job.run)));
         orphans.forEach(el => {
             self.cancel(el);
             nearby.unobserve(el);
@@ -188,7 +193,7 @@ const request = items => {
         });
     });
 
-    const visibleIds = new Set(jobs.filter(job => inViewport(ownerOf.get(job.node))).flatMap(job => job.parts.map(p => p.id)));
+    const visibleIds = new Set(jobs.filter(job => inViewport(ownerOf.get(job.run))).flatMap(job => job.parts.map(p => p.id)));
     const keys = new Set(sentences.flatMap(s => s.candidates.map(c => c.key)));
     port.postMessage({
         type: 'REWRITE',
