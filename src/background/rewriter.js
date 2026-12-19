@@ -193,7 +193,7 @@ export async function handleRewrite({ sentences, vocab, lang, grammarLevel }, ch
         done: new Promise(resolve => { finished = resolve; }),
         taskDone: () => --request.tasks || finished(),
     };
-    const keyed = sentences.map(s => ({ ...s, cacheKey: rewriteKey(s.text, s.candidates, level, vocab) }));
+    const keyed = sentences.map(s => ({ ...s, cacheKey: rewriteKey(s.text, s.candidates, level, vocab, lang) }));
     channel.onCancel?.(ids => {
         keyed.filter(s => !ids || ids.includes(s.id)).forEach(s => unwant(s.cacheKey, request));
         abortUnwanted();

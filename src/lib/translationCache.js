@@ -16,14 +16,15 @@ const makeHash = str => {
 
 /**
  * Identity of the LLM's rewrite of one sentence. Display variants are not part of it (rendering
- * is local), but each entry's translation is, so editing a word doesn't serve stale rewrites.
+ * is local), but each entry's translation is, so editing a word doesn't serve stale rewrites, and so
+ * is the language, since ja and zh share strings like 学校.
  */
-export const rewriteKey = (text, candidates, grammarLevel, vocab = {}) => {
+export const rewriteKey = (text, candidates, grammarLevel, vocab = {}, lang) => {
     const sig = candidates
         .map(c => `${c.key.toLowerCase()}@${c.start}=${vocab[c.key]?.native ?? ''}/${vocab[c.key]?.ruby ?? ''}`)
         .sort()
         .join(',');
-    return JSON.stringify([text, sig, grammarLevel]);
+    return JSON.stringify([text, sig, grammarLevel, lang]);
 };
 
 // Stored under a short hash; the full key is kept in the entry because pages choose the
