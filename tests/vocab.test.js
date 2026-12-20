@@ -178,24 +178,38 @@ describe('readings learned from rewrites', () => {
         storage.ja.words.choose = { native: '選ぶ' };
     });
 
-    test('fill an item without one, once, queued as an automatic fill-only edit when synced', async () => {
+    test('fill an item without one once two different sentences agree, queued as an automatic fill-only edit', async () => {
         await vocabStore.updateVocab('ja', {});
         storage.ja.items['選ぶ'].synced = true;
-        await vocab.loadVocab();
-        vocab.learnReading('ja', '選ぶ', 'えらぶ');
-        vocab.learnReading('ja', '選ぶ', 'えらぶ');
-        await vocab.flushEvents();
-        await tick(); await tick(); await tick(); await tick();
+        await vocabStore.learnReading('ja', '選ぶ', 'えらぶ', 's1');
+        await vocabStore.learnReading('ja', '選ぶ', 'えらぶ', 's1');
+        expect(item('選ぶ').reading).toBeUndefined();
+        await vocabStore.learnReading('ja', '選ぶ', 'えらぶ', 's2');
         expect(item('選ぶ').reading).toBe('えらぶ');
         expect(outbox().map(({ item, reading, source, event }) => ({ item, reading, source, event }))).toEqual([
             { item: '選ぶ', reading: 'えらぶ', source: 'lens', event: undefined },
         ]);
-        expect(browser.runtime.sendMessage.mock.calls.filter(([m]) => m.type === 'LEARN_READING')).toHaveLength(1);
+        expect(storage['pendingReadings:ja']).toEqual([]);
+    });
+
+    test('a different reading starts the count again; no sentence, no reading', async () => {
+        await vocabStore.updateVocab('ja', {});
+        await vocabStore.learnReading('ja', '選ぶ', 'えらぶ', 's1');
+        await vocabStore.learnReading('ja', '選ぶ', 'せんぶ', 's2');
+        await vocabStore.learnReading('ja', '選ぶ', 'えらぶ', 's3');
+        expect(item('選ぶ').reading).toBeUndefined();
+        await vocabStore.learnReading('ja', '選ぶ', 'えらぶ');
+        await vocabStore.learnReading('ja', '選ぶ', 'えらぶ', 'x'.repeat(1000));
+        expect(item('選ぶ').reading).toBeUndefined();
+        await vocabStore.learnReading('ja', '選ぶ', 'えらぶ', 's4');
+        expect(item('選ぶ').reading).toBe('えらぶ');
     });
 
     test('never overwrite a reading, and queue nothing for an item the server will get whole', async () => {
-        await vocabStore.learnReading('ja', '猫', 'びょう');
-        await vocabStore.learnReading('ja', '選ぶ', 'えらぶ');
+        for (const sentence of ['s1', 's2']) {
+            await vocabStore.learnReading('ja', '猫', 'びょう', sentence);
+            await vocabStore.learnReading('ja', '選ぶ', 'えらぶ', sentence);
+        }
         expect(item('猫').reading).toBe('ねこ');
         expect(item('選ぶ').reading).toBe('えらぶ');
         expect(outbox()).toEqual([]);

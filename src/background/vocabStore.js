@@ -447,16 +447,36 @@ export const onEventsRecorded = cb => {
     onRecorded = cb;
 };
 
+export const pendingReadingsKey = lang => `pendingReadings:${lang}`;
+const MAX_PENDING_READINGS = 500;
+const MAX_SENTENCE_ID = 64;
+
 /**
- * Fills a missing reading. Sent as automatic ("lens"), which the server only uses to fill an
- * empty field; an item not on the server yet takes it with its creation.
+ * Fills a missing reading once two different sentences (`sentence` is the page's hash of one)
+ * gave the same one, so one page's prompt injection can't set it. Sent as automatic ("lens"),
+ * which the server only uses to fill an empty field; an item not on the server yet takes it
+ * with its creation.
  */
-export const learnReading = (lang, id, reading) => write(lang, ({ data, outbox }) => {
-    if (!data || !Object.hasOwn(data.items, id) || data.items[id].reading || typeof reading !== 'string' || !reading) return false;
-    data.items[id].reading = reading;
-    if (data.items[id].synced) outbox.push({ id: uuid(), ts: isoLocal(), item: id, reading, source: 'lens' });
-    return true;
-});
+export const learnReading = async (lang, id, reading, sentence) => {
+    if (typeof reading !== 'string' || !reading || typeof sentence !== 'string' || !sentence || sentence.length > MAX_SENTENCE_ID) return;
+    const agreed = await serially(async () => {
+        const key = pendingReadingsKey(lang);
+        const { [key]: pending = [] } = await browser.storage.local.get([key]);
+        const mine = pending.find(p => p.item === id);
+        const sentences = [...new Set([...(mine?.reading === reading ? mine.sentences : []), sentence])];
+        const others = pending.filter(p => p !== mine);
+        const kept = sentences.length >= 2 ? others : [...others, { item: id, reading, sentences }];
+        await browser.storage.local.set({ [key]: kept.slice(-MAX_PENDING_READINGS) });
+        return sentences.length >= 2;
+    });
+    if (!agreed) return;
+    await write(lang, ({ data, outbox }) => {
+        if (!data || !Object.hasOwn(data.items, id) || data.items[id].reading) return false;
+        data.items[id].reading = reading;
+        if (data.items[id].synced) outbox.push({ id: uuid(), ts: isoLocal(), item: id, reading, source: 'lens' });
+        return true;
+    });
+};
 
 export const blocksKey = lang => `rewriteBlocks:${lang}`;
 export const BAD_REWRITES_KEY = 'badRewrites';
@@ -512,7 +532,7 @@ export const handleVocabMessage = message => {
                 return {};
             });
         case 'LEARN_READING':
-            return learnReading(message.lang, message.item, message.reading).then(() => ({}));
+            return learnReading(message.lang, message.item, message.reading, message.sentence).then(() => ({}));
         case 'REVIEW_SLOT':
             return takeReviewSlot(message.now).then(ok => ({ ok }));
         case 'MARK_BAD_REWRITE':
