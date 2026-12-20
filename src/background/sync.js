@@ -51,6 +51,13 @@ const saveAuth = async auth => {
     await browser.storage.local.set({ [ACCOUNT_KEY]: new URL(auth.baseUrl).origin });
 };
 
+/** Logins from before syncAccount existed have none for the popup to show. */
+export const restoreAccount = async () => {
+    const auth = await loadAuth();
+    const { [ACCOUNT_KEY]: account } = await browser.storage.local.get([ACCOUNT_KEY]);
+    if (auth && !account) await browser.storage.local.set({ [ACCOUNT_KEY]: new URL(auth.baseUrl).origin });
+};
+
 const dropAuth = async () => {
     await removeSecret(AUTH_KEY);
     await browser.storage.local.remove(ACCOUNT_KEY);

@@ -5,7 +5,7 @@ import { spendingLimits } from '../lib/tokenCounter.js';
 import { loadCache } from '../lib/translationCache.js';
 import { handleRewrite, handleRequestNewWords, llmConfigured } from './rewriter.js';
 import { handleVocabMessage, onEventsRecorded } from './vocabStore.js';
-import { handleSyncMessage, onAlarm, onRecorded, autoSync, ensureAlarm } from './sync.js';
+import { handleSyncMessage, onAlarm, onRecorded, autoSync, ensureAlarm, restoreAccount } from './sync.js';
 import { restoreBadge } from './llmStatus.js';
 
 const ICONS = {
@@ -163,6 +163,7 @@ browser.runtime.onStartup?.addListener(() => autoSync());
 browser.runtime.onInstalled?.addListener(() => autoSync());
 onEventsRecorded(onRecorded);
 ensureAlarm().catch(err => console.error('Could not schedule sync:', err));
+restoreAccount().catch(err => console.error('Could not read the sync login:', err));
 
 // Old installs can have a retired model saved, which would fail every request.
 Promise.all([loadCache(), repairSavedModels(), restoreBadge(), migrateSiteSettings()])

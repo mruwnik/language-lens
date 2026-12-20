@@ -316,6 +316,12 @@ describe('auth', () => {
         expect(fetch.mock.calls.every(([, init]) => init.redirect === 'error')).toBe(true);
     });
 
+    test('a login from before the account marker shows as logged in after an update', async () => {
+        storage.syncSettings.enabled = false;
+        await sync.restoreAccount();
+        expect(storage.syncAccount).toBe(SERVER);
+    });
+
     test('a changed server or deck starts again from cursor 0', async () => {
         await sync.syncAll();
         storage.syncSettings.decks = { ja: 'japanese-2' };
