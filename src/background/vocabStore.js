@@ -469,7 +469,11 @@ const LOGGED_CHARS = 200;
  * blocked (a fresh rewrite would likely repeat it) and logged for prompt tuning; the newest
  * MAX_BLOCKS blocks are kept, by sentence hash, and the log keeps only the start of a sentence.
  */
-export const markBadRewrite = (lang, { sentence, item, native, fromLlm }) => serially(async () => {
+// Only items of the deck, so a page can't grow these with made-up ones.
+export const markBadRewrite = (lang, { sentence, item, fromLlm }) => serially(async () => {
+    const { data } = await readLang(lang);
+    if (typeof sentence !== 'string' || !data || !Object.hasOwn(data.items, item)) return;
+    const native = front(item);
     const key = blocksKey(lang);
     const stored = await browser.storage.local.get([key, BAD_REWRITES_KEY, 'llmProvider', 'llmModel']);
     const blocks = new Set((stored[key] ?? []).map(asBlockKey));

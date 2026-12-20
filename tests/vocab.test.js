@@ -265,6 +265,14 @@ describe('wrong here', () => {
         expect(storage.badRewrites.at(-1)).toMatchObject({ sentence: 'A cat.', item: '猫', model: 'local' });
     });
 
+    test('only items in the deck can be blocked, logged with the deck\'s own word', async () => {
+        await vocab.loadVocab();
+        await vocabStore.markBadRewrite('ja', { sentence: 'x', item: 'nope'.repeat(1e4), native: 'n' });
+        await vocabStore.markBadRewrite('ja', { sentence: 'x', item: '猫', native: 'forged'.repeat(1e4) });
+        expect(storage['rewriteBlocks:ja']).toHaveLength(1);
+        expect(storage.badRewrites).toEqual([expect.objectContaining({ item: '猫', native: '猫' })]);
+    });
+
     test('stores a hash and the start of the sentence, not the page text', async () => {
         const long = `I ate ${'very '.repeat(2000)}much.`;
         await vocab.loadVocab();
