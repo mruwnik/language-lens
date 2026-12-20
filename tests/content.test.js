@@ -746,6 +746,12 @@ describe('sentences across inline markup', () => {
         expect(c.onWrongHere).toHaveBeenCalledWith('book', 'Last time I went to the library and saw a good book.', true);
     });
 
+    test('a sentence ending the node is drawn once, with nothing of the English left over', () => {
+        const { sentences, jobs } = plan('<p>So many people came.</p>', ['people']);
+        renderJob(jobs[0], { [sentences[0].id]: [{ t: 'So many ' }, { w: 'people', item: 'people', native: '人々', reading: 'ひとびと', c: 0 }, { t: ' came.' }] }, ctx({ words: { ...lib, people: { native: '人', ruby: 'ひと' } } }));
+        expect(visibleText(document.querySelector('p'))).toBe('So many 人々 came.');
+    });
+
     test('a fallback word in a run reports the whole sentence', () => {
         const { sentences, jobs } = plan('<p>We <i>really</i> eat fish.</p>', ['eat']);
         jobs[0].parts[0].fallback = sentences[0].candidates[0];
