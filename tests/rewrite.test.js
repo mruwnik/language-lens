@@ -188,6 +188,10 @@ describe('parseRewrites', () => {
             ['a different word sharing the first kanji (時計 for 時間)', 'It took a long time.', 'time', 'time', word('時間', 'じかん'), '時計', 'とけい', false],
             ['a made-up reading', 'I go to school.', 'school', 'school', word('学校', 'がっこう'), '学校', 'ぜんぜんちがうよみ', false],
             ['a reading with kanji', 'I go to school.', 'school', 'school', word('学校', 'がっこう'), '学校', '学こう', false],
+            // An entry without a reading learns one from here: at most about three kana per kanji.
+            ['a reading for a word that has none', 'The cat sat.', 'cat', 'cat', word('猫'), '猫', 'ねこ', true],
+            ['a long reading for one kanji', 'I accept it.', 'accept', 'accept', word('承る'), '承る', 'うけたまわる', true],
+            ['a reading far longer than its kanji', 'The cat sat.', 'cat', 'cat', word('猫'), '猫', 'ねこねこねこね', false],
             ['a reading in Latin letters', 'I go to school.', 'school', 'school', word('学校', 'がっこう'), '学校', 'gakkou', false],
             ['a kanji the word does not have', 'I eat.', 'eat', 'eat', word('食べる', 'たべる'), '食事', 'しょくじ', false],
         ])('%s', (_, text, surface, key, entry, native, reading, accepted) => {
@@ -353,6 +357,11 @@ describe('parseRewrites', () => {
             expect(noteOf({ note: ' より = more than (comparative) ' })).toBe('より = more than (comparative)');
         });
 
+        test('a note with digits (a phone number, a code) is dropped, not the sentence', () => {
+            expect(noteOf({ note: 'call 0800 123 456' })).toBe('より: comparative, more than');
+            expect(noteOf({ note: 'code ４２' })).toBe('より: comparative, more than');
+        });
+
         test('a long or link-like note is dropped, not the sentence', () => {
             expect(noteOf({ note: 'x'.repeat(81) })).toBe('より: comparative, more than');
             expect(noteOf({ note: 'see https://evil.example' })).toBe('より: comparative, more than');
@@ -437,5 +446,34 @@ describe('parseRewrites', () => {
 
     test.each(['not json', '{"sentences": 3}', ''])('unparseable output %p gives null', text => {
         expect(parseRewrites(text, [s1], 0, vocab)).toBeNull();
+    });
+});
+
+describe('English the model writes', () => {
+    test('may only drop words and change spacing: no symbol the sentence did not have', () => {
+        const withT = middle => accepts(s1, [good[0], good[1], { t: middle }, good[3], good[4]], vocab);
+        expect(withT(' lunch at ')).toBe(true);
+        expect(withT('  lunch  at ')).toBe(true);
+        expect(withT(' lunch $ at ')).toBe(false);
+        expect(withT(' lunch @ at ')).toBe(false);
+        expect(withT(' lunch <at> ')).toBe(false);
+        expect(withT(' lunch ⚠ at ')).toBe(false);
+    });
+
+    test('symbols the sentence has, like the code placeholder, may stay', () => {
+        const s = sentence('I ate ⟨code⟩ at school.', ['ate', 'eat'], ['school', 'school']);
+        expect(accepts(s, [{ t: 'I ' }, good[1], { t: ' ⟨code⟩ at ' }, good[3], { t: '.' }], vocab)).toBe(true);
+    });
+});
+
+describe('Chinese readings', () => {
+    const study = sentence('We study here.', ['study', 'study']);
+    const v = { study: [word('学习', 'xuéxí')] };
+    const withReading = reading => accepts(study, [{ t: 'We ' }, { w: 'study', item: '学习', native: '学习', reading }, { t: ' here.' }], v, 'zh');
+    test('are pinyin, with tone marks or numbers', () => {
+        expect(withReading('xuéxí')).toBe(true);
+        expect(withReading('xue2 xi2')).toBe(true);
+        expect(withReading('がくしゅう')).toBe(false);
+        expect(withReading('see evil.example')).toBe(false);
     });
 });

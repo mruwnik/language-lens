@@ -214,6 +214,13 @@ const numbers = text => [...text.normalize('NFKC').matchAll(/\d+(?:[.,]\d+)*|[a-
     .filter(Boolean);
 // Apostrophes and hyphens belong to words ("doesn't", "well-known"), so they aren't compared.
 const punctuation = text => text.normalize('NFKC').match(/[.,!?;:()[\]"“”…—–]/g) ?? [];
+// Everything that is not a word or space: English may drop these, never add one.
+const symbols = text => text.normalize('NFKC').match(/[^\p{L}\p{N}\p{M}\s'’]/gu) ?? [];
+const within = (part, whole) => {
+    const left = new Map();
+    whole.forEach(x => left.set(x, (left.get(x) ?? 0) + 1));
+    return part.every(x => left.get(x) > 0 && left.set(x, left.get(x) - 1));
+};
 
 const squash = s => s.replace(/\s+/g, ' ').trim();
 const isText = v => typeof v === 'string' && v.length <= MAX_FIELD_LENGTH;
@@ -280,14 +287,27 @@ const isJapaneseForm = (native, base) => {
 };
 
 // The reading must be kana and contain the start of the word's reading; numbers change a
-// counter's reading (三人 さんにん).
+// counter's reading (三人 さんにん). A word without a reading learns this one, so it may take
+// at most about three kana per kanji (承る うけたまわる is the long end).
+const KANA_PER_KANJI = 3;
+const fitsKanji = (reading, native) => {
+    const chars = [...native];
+    const kanji = chars.filter(ch => isKanji(ch) || ch === '々').length;
+    return [...reading].length <= KANA_PER_KANJI * kanji + (chars.length - kanji) + 2;
+};
 const isJapaneseReading = (reading, native, ruby) =>
-    [...reading].every(isKana) && (!ruby || NUMERAL.test([...native][0]) || hasJapaneseStem(reading, ruby));
+    [...reading].every(isKana) && fitsKanji(reading, native)
+    && (!ruby || NUMERAL.test([...native][0]) || hasJapaneseStem(reading, ruby));
+
+// Pinyin, with tone marks or tone numbers.
+const PINYIN = /^[a-zA-Zü\u00C0-\u017F\u01CD-\u01DC\u0300-\u036F1-5' ]+$/;
+const isChineseReading = (reading, native) => PINYIN.test(reading) && [...reading].length <= 7 * [...native].length;
 
 const isInflectionOf = ({ native, reading }, entry, lang) => {
     if (typeof entry?.native !== 'string' || !entry.native || !notMuchLonger(native, entry.native)) return false;
     if (reading && !notMuchLonger(reading, entry.ruby || entry.native)) return false;
     if (lang === 'ja') return isJapaneseForm(native, entry.native) && (!reading || isJapaneseReading(reading, native, entry.ruby));
+    if (lang === 'zh' && reading && !isChineseReading(reading, native)) return false;
     return containsStem(native, entry.native);
 };
 
@@ -298,12 +318,13 @@ const OBLIGATION = { ja: /な(ければ|くては|くちゃ|きゃ)(ならない
 const COMPARATIVE = { ja: /より/ };
 const COMPARATIVE_NOTE = 'より: comparative, more than';
 
-// Notes are cached and shown in tooltips: short plain text, and nothing that reads as a link.
+// Notes are cached and shown in tooltips: short plain text, nothing that reads as a link, and
+// no digits (phone numbers, codes); grammar needs none.
 const MAX_NOTE = 80;
 const LINKISH = /:\/\/|www\.|\b[\w-]+\.(?:[a-z]{2,})\b/i;
 const cleanNote = note => {
     const text = typeof note === 'string' ? note.trim() : '';
-    return text && text.length <= MAX_NOTE && !LINKISH.test(text) ? text : null;
+    return text && text.length <= MAX_NOTE && !LINKISH.test(text) && !/\p{Nd}/u.test(text) ? text : null;
 };
 const adds = (pattern, form, base) => Boolean(pattern?.test(form) && !pattern.test(base));
 
@@ -447,6 +468,7 @@ const validateSegments = (segments, sentence, level, vocab, lang) => {
     // A number may move into a form (三ヶ月 for "3 months"), but not change or be said twice.
     if (numbersSaid.join() !== numbers(sentence.text).join()) reject('numbers changed');
     if (punctuation(english).join('') !== punctuation(sentence.text).join('')) reject('punctuation changed');
+    if (!within(symbols(english), symbols(sentence.text))) reject('a symbol was added');
     return out;
 };
 
