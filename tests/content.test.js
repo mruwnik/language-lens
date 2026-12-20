@@ -444,7 +444,10 @@ describe('DOM bookkeeping', () => {
         test('the answers are one compact row under the word', () => {
             const answers = [...tipOf(word).querySelectorAll('.language-lens-answer')].map(b => b.textContent);
             expect(answers).toEqual(['✓ got it', '✗ wrong here']);
-            expect(tipOf(word).querySelector('.language-lens-translation-item .language-lens-speak-icon')).not.toBeNull();
+            const speak = tipOf(word).querySelector('.language-lens-translation-item .language-lens-speak-icon');
+            expect(speak.tagName).toBe('BUTTON');
+            expect(speak.type).toBe('button');
+            expect(speak.getAttribute('aria-label')).toBe('Say 食べる');
         });
 
         test('wrong here puts the sentence back in English and reports it, without asking', () => {

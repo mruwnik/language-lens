@@ -98,6 +98,7 @@ ruby {
     margin-left: 4px;
 }
 .language-lens-speak-icon {
+    all: unset;
     display: inline-flex;
     align-items: center;
     cursor: pointer;
@@ -107,6 +108,9 @@ ruby {
 }
 .language-lens-speak-icon:hover {
     color: #007bff;
+}
+.language-lens-speak-icon:focus-visible {
+    outline: 1px solid #007bff;
 }
 .language-lens-answers {
     display: flex;

@@ -235,7 +235,10 @@ const tooltip = (original, entry, shown, id, sentence, ctx) => {
     const reading = el('span', 'language-lens-translation-reading');
     reading.appendChild(displayElement(shown.ruby ? { base: shown.native, reading: shown.ruby } : { text: shown.native }));
     item.appendChild(reading);
-    const speak = el('span', 'language-lens-speak-icon');
+    const speak = el('button', 'language-lens-speak-icon');
+    speak.type = 'button';
+    speak.setAttribute('aria-label', `Say ${shown.native}`);
+    speak.title = `Say ${shown.native}`;
     speak.appendChild(speakerIcon());
     speak.addEventListener('click', trusted(e => {
         e.preventDefault();
