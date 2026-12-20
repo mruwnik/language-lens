@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals';
-import { textHolders, takeText, releaseText, renderNode, restoreOriginals, resetProcessed, endHover, wordContext, redrawWords } from '../src/content/dom.js';
+import { textHolders, takeText, releaseText, renderNode, restoreOriginals, resetProcessed, endHover, wordContext, redrawWords, itemOf } from '../src/content/dom.js';
 import { planRuns, piecesFor } from '../src/content/pipeline.js';
 import { createSeenTracker } from '../src/content/seen.js';
 import { buildMatcher } from '../src/lib/textProcessing.js';
@@ -118,6 +118,9 @@ describe('local fallback', () => {
         expect(word.querySelector(':scope > ruby').textContent).toBe('食た');
         expect(visibleText(word)).toBe('食べる');
         expect(tipOf(word).querySelector('.language-lens-tooltip-original').textContent).toBe('eat');
+        // The page can't read which word is being learned, or forge one.
+        expect(word.attributes).toHaveLength(1);
+        expect(itemOf(word)).toBe('eat');
     });
 });
 

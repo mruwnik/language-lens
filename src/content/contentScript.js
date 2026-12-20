@@ -5,7 +5,7 @@ import { loadVocab, onVocabChanged, recordEvents, eligibleKeys, flushEvents, isB
 import { speakWord } from '../lib/wordDisplay.js';
 import { loadSiteSettings, siteDecision } from '../lib/settings.js';
 import { looksLikeReading, showSitePrompt } from './sitePrompt.js';
-import { textHolders, takeText, hasText, releaseText, renderNode, restoreOriginals, resetProcessed, endHover, wordContext, redrawWords } from './dom.js';
+import { textHolders, takeText, hasText, releaseText, renderNode, restoreOriginals, resetProcessed, endHover, wordContext, redrawWords, itemOf } from './dom.js';
 import { planRuns, piecesFor } from './pipeline.js';
 import { createSeenTracker } from './seen.js';
 import { createActiveTimer, pickReviewWords, showReviewCard, MIN_WORDS } from './reviewCard.js';
@@ -24,7 +24,7 @@ const shownHere = new Map();
 const hoveredHere = new Set();
 
 const seen = createSeenTracker(el => {
-    const { item } = el.dataset;
+    const item = itemOf(el);
     recordEvents(vocab.lang, [{ item, event: 'shown' }]);
     if (!shownHere.has(item) && wordContext(el)) shownHere.set(item, wordContext(el));
 });

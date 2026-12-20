@@ -266,6 +266,9 @@ const tooltip = (original, entry, shown, id, sentence, ctx) => {
  */
 // word element -> the form it shows, to redraw it when its item's furigana change.
 const forms = new WeakMap();
+// word element -> its item id; kept off the DOM, where the page could read or forge it.
+const itemIds = new WeakMap();
+export const itemOf = span => itemIds.get(span);
 
 const displayPart = (span, entry, settings) => {
     const form = forms.get(span);
@@ -280,7 +283,7 @@ const displayPart = (span, entry, settings) => {
  */
 export const redrawWords = (ids, items, settings) => {
     document.querySelectorAll('.language-lens-word').forEach(span => {
-        const id = span.dataset.item;
+        const id = itemIds.get(span);
         if (!ids.has(id) || !Object.hasOwn(items, id) || !forms.has(span)) return;
         const tip = span.querySelector(':scope > .language-lens-tooltip');
         while (span.firstChild !== tip) span.firstChild.remove();
@@ -295,7 +298,7 @@ const wordElement = (id, original, form, sentence, ctx) => {
     const reading = form.reading && form.reading !== form.native ? form.reading : undefined;
     if (reading && !entry.ruby && form.native === entry.native && ![...reading].some(isKanji)) ctx.onReading(id, reading);
     const span = el('span', 'language-lens-word');
-    span.dataset.item = id;
+    itemIds.set(span, id);
     forms.set(span, form);
     span.appendChild(displayPart(span, entry, ctx.settings));
     span.appendChild(tooltip(original, entry, { native: form.native, ruby: reading, note: form.note }, id, sentence, ctx));
