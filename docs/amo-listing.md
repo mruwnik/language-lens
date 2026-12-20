@@ -6,7 +6,7 @@ Transform your daily browsing into a language learning experience! Language Lens
 
 1. **Setup an AI Language Model** - Choose your language model and API key - this is needed to translate sentences properly
 2. **Choose Your Language** - Select which language you want to learn
-3. **Browse Normally** - Visit any website you usually read
+3. **Browse Normally** - Read as usual; on a new site with articles, say Yes once to turn it on there
 4. **Learn Naturally** - Some words will be replaced with their foreign equivalents
 5. **Hover to Learn** - Mouse over any translated word to see its meaning
 6. **Automatic new words addition** - New words are added to your vocabulary based on your knowledge

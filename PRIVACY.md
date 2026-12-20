@@ -30,7 +30,7 @@ Nothing else is sent. There are no analytics, no tracking and no advertising, an
 - Rewritten sentences, cached for 5 days so the same sentence isn't paid for twice.
 - Your token use, for the spending caps.
 - The first 200 characters of the last 200 sentences you marked "wrong here". These help tune the prompts, and they are included when you export.
-- Your API keys and sync login. These are kept in the extension's own database, where scripts running in web pages can't reach them.
+- Your API keys and sync login. These are kept in the extension's own database, where scripts running in web pages can't reach them. (Firefox set to never remember history gives extensions no such database; there they stay in the extension's ordinary storage.)
 
 Removing the extension deletes all of this. The Export button saves your words and schedules, plus those "wrong here" sentence starts, to a file you choose.
 
@@ -38,6 +38,7 @@ Removing the extension deletes all of this. The Export button saves your words a
 
 - **Access to all sites:** to read and rewrite text on the sites you allow.
 - **Storage:** your vocabulary, settings and cache.
+- **Active tab:** the popup's "On this site" switch reads the current tab's address.
 - **Identity:** to log in to your own sync server.
 - **Alarms:** periodic sync.
 - **Access to a server you name (asked when needed):** your OpenWebUI or sync server.
