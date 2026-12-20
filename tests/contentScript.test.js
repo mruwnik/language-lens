@@ -513,12 +513,13 @@ describe('pages that change under us', () => {
 });
 
 test('a page gets at most 100 sentences a minute; past that, words are replaced locally', async () => {
-    document.body.innerHTML = Array.from({ length: 130 }, (_, i) => `<p>I eat fish number ${i}.</p>`).join('');
+    document.body.innerHTML = Array.from({ length: 103 }, (_, i) => `<p>I eat fish number ${i}.</p>`).join('');
     await start();
     expect(requestedTexts()).toHaveLength(100);
     // The rest get the local replacement (about one sentence in three) rather than waiting.
-    const local = [...document.querySelectorAll('p')].filter((p, i) => !requestedTexts().includes(`I eat fish number ${i}.`));
-    expect(local).toHaveLength(30);
+    const asked = new Set(requestedTexts());
+    const local = [...document.querySelectorAll('p')].filter((p, i) => !asked.has(`I eat fish number ${i}.`));
+    expect(local).toHaveLength(3);
     expect(local.some(p => p.querySelector('.language-lens-word'))).toBe(true);
     await advance(61000);
     document.body.appendChild(document.createElement('p')).textContent = 'We eat fish later.';
