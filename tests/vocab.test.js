@@ -205,6 +205,20 @@ describe('readings learned from rewrites', () => {
         expect(item('選ぶ').reading).toBe('えらぶ');
     });
 
+    test('a page sends each item+sentence once, as a hash; two sentences on the page fill the reading', async () => {
+        await vocab.loadVocab();
+        await vocabStore.updateVocab('ja', {});
+        const sent = () => browser.runtime.sendMessage.mock.calls.map(([m]) => m).filter(m => m.type === 'LEARN_READING');
+        await vocab.learnReading('ja', '選ぶ', 'えらぶ', 'I choose this.');
+        await vocab.learnReading('ja', '選ぶ', 'えらぶ', 'I choose this.');
+        expect(sent()).toHaveLength(1);
+        expect(sent()[0].sentence).toMatch(/^.{1,64}$/);
+        expect(sent()[0].sentence).not.toContain('choose');
+        expect(item('選ぶ').reading).toBeUndefined();
+        await vocab.learnReading('ja', '選ぶ', 'えらぶ', 'You choose that.');
+        expect(item('選ぶ').reading).toBe('えらぶ');
+    });
+
     test('never overwrite a reading, and queue nothing for an item the server will get whole', async () => {
         for (const sentence of ['s1', 's2']) {
             await vocabStore.learnReading('ja', '猫', 'びょう', sentence);

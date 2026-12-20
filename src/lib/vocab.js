@@ -4,7 +4,7 @@
 import { debounce } from './utils.js';
 import { isKanji } from './textProcessing.js';
 import { isoLocal, localDay } from './fsrs.js';
-import { blockKey, asBlockKey, migrate, itemsView, keyItems, rewriteOption } from './items.js';
+import { blockKey, hash53, asBlockKey, migrate, itemsView, keyItems, rewriteOption } from './items.js';
 import { readLanguage, displayKey } from './languageData.js';
 
 export { eligibleKeys } from './items.js';
@@ -151,12 +151,17 @@ export function markWrongHere(lang, item, sentence, fromLlm) {
         .catch(err => console.error('Failed to save a bad rewrite:', err));
 }
 
-/** A reading for an item that has none, from a rewrite of its dictionary form. Once per item. */
-export function learnReading(lang, item, reading) {
+/**
+ * A reading for an item that has none, from a rewrite of its dictionary form. The store takes it
+ * once two different sentences agree, so each item+sentence is sent once, as a hash.
+ */
+export function learnReading(lang, item, reading, sentence) {
     if (lang !== currentLang || !Object.hasOwn(currentItems, item) || currentItems[item].ruby) return;
-    if (readingsLearned.has(item)) return;
-    readingsLearned.add(item);
-    browser.runtime.sendMessage({ type: 'LEARN_READING', lang, item, reading })
+    const from = String(hash53(sentence));
+    const key = blockKey(item, sentence);
+    if (readingsLearned.has(key)) return;
+    readingsLearned.add(key);
+    return browser.runtime.sendMessage({ type: 'LEARN_READING', lang, item, reading, sentence: from })
         .catch(err => console.error('Failed to save a reading:', err));
 }
 

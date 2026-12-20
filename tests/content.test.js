@@ -335,7 +335,7 @@ describe('DOM bookkeeping', () => {
             expect(rubyText(second)[0]).toBe('選/えら');
             expect(visibleText(second)).toBe('選んだ');
             expect(c.onReading).toHaveBeenCalledTimes(1);
-            expect(c.onReading).toHaveBeenCalledWith('choose', 'えらぶ');
+            expect(c.onReading).toHaveBeenCalledWith('choose', 'えらぶ', 'Choose.');
         });
 
         test('a reading with kanji in it is not learned', () => {

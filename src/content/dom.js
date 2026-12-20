@@ -296,7 +296,7 @@ const wordElement = (id, original, form, sentence, ctx) => {
     // The segment's own reading, also when the entry has none (whether it shows is the entry's
     // furigana rule). Only a dictionary form's reading is the entry's, so only it is learned.
     const reading = form.reading && form.reading !== form.native ? form.reading : undefined;
-    if (reading && !entry.ruby && form.native === entry.native && ![...reading].some(isKanji)) ctx.onReading(id, reading);
+    if (reading && !entry.ruby && form.native === entry.native && ![...reading].some(isKanji)) ctx.onReading(id, reading, sentence.text);
     const span = el('span', 'language-lens-word');
     itemIds.set(span, id);
     forms.set(span, form);
@@ -397,7 +397,7 @@ const guard = new MutationObserver(records => records.forEach(r => {
  * text and the pieces
  * ({start, end, segments, candidates} or {start, end, word: {key, item?, surface}}).
  * ctx: {words (key -> best item), items (id -> item), settings, onWord(el, item), onAsk(item),
- *   onKnew(item), onWrongHere(item, sentence, fromLlm), onReading(item, reading), onSpeak(item, text)}
+ *   onKnew(item), onWrongHere(item, sentence, fromLlm), onReading(item, reading, sentence), onSpeak(item, text)}
  */
 export const renderNode = (node, pieces, ctx) => {
     // A node with nothing to replace is left alone.

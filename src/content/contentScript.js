@@ -46,7 +46,7 @@ const renderContext = () => ({
     },
     onKnew: item => recordEvents(vocab.lang, [{ item, event: 'hard' }]),
     onWrongHere: (item, sentence, fromLlm) => markWrongHere(vocab.lang, item, sentence, fromLlm),
-    onReading: (item, reading) => learnReading(vocab.lang, item, reading),
+    onReading: (item, reading, sentence) => learnReading(vocab.lang, item, reading, sentence),
     onSpeak: (item, text) => speakWord(text, vocab.lang),
 });
 
