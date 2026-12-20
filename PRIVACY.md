@@ -13,7 +13,7 @@ Language Lens replaces some English words on pages you read with words in the la
 ## What leaves your browser
 
 1. **To your chosen LLM provider** (OpenAI, Anthropic or Google with your own API key, or your own OpenWebUI server):
-   - On a site where Language Lens is on, it sends sentences that contain a word from your vocabulary, as they come near the screen. It sends at most a few sentences per paragraph, and none longer than 500 characters.
+   - On a site where Language Lens is on, it sends sentences that contain a word from your vocabulary, as they come near the screen. It sends at most a few sentences per paragraph, none longer than 500 characters, and no more than 100 sentences a minute from one page.
    - With them go the target language and the vocabulary entries those sentences use: the word, its reading and a short meaning.
    - It sends no URLs, page titles or other tabs' text.
    - "Suggest related words" sends your word list to the provider.
