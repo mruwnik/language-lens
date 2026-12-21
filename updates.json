@@ -1,0 +1,18 @@
+{
+  "addons": {
+    "language-lens@example.com": {
+      "updates": [
+        {
+          "version": "1.1.1",
+          "update_link": "https://raw.githubusercontent.com/mruwnik/language-lens/updates/language_lens-1.1.1.xpi",
+          "update_hash": "sha256:c35236349b4a0d3e9a098a5b85a0274ae9e537b165b966c8610e35fa97432750",
+          "applications": {
+            "gecko": {
+              "strict_min_version": "140.0"
+            }
+          }
+        }
+      ]
+    }
+  }
+}
