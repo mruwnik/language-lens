@@ -11,7 +11,7 @@
     "dev": "rollup -c -w",
     "build:package": "node scripts/build.js",
     "submit:firefox": "node scripts/submit-firefox.js",
-    "submit:firefox:dry": "node scripts/submit-firefox.js --dry-run"
+    "release:firefox": "node scripts/release-firefox.js"
   },
   "keywords": [
     "language-learning",

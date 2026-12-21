@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "Language Lens",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "description": "Transform your browsing by replacing English words with foreign equivalents as you read. Choose which words to replace, toggle difficulty with kanji/character support, and reinforce learning through hover translations and native pronunciation.",
     
     "options_ui": {
@@ -70,6 +70,7 @@
     "browser_specific_settings": {
       "gecko": {
         "id": "language-lens@example.com",
+        "update_url": "https://raw.githubusercontent.com/mruwnik/language-lens/updates/updates.json",
         "strict_min_version": "140.0",
         "data_collection_permissions": {
           "required": ["websiteContent"],

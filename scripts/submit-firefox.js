@@ -5,8 +5,6 @@ const fs = require('fs');
 const envPath = path.join(__dirname, '..', '.env');
 if (fs.existsSync(envPath)) process.loadEnvFile(envPath);
 
-// Check for dry run flag
-const isDryRun = process.argv.includes('--dry-run');
 
 // Ensure required environment variables are set
 const requiredEnvVars = ['AMO_JWT_ISSUER', 'AMO_JWT_SECRET'];
@@ -44,16 +42,22 @@ fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2));
 console.log('Building extension...');
 execSync('node scripts/build.js', { stdio: 'inherit' });
 
+// AMO refuses update_url on listed versions: AMO itself serves their updates.
+const builtManifestPath = path.join(__dirname, '..', 'dist', 'build', 'manifest.json');
+const builtManifest = JSON.parse(fs.readFileSync(builtManifestPath, 'utf-8'));
+delete builtManifest.browser_specific_settings.gecko.update_url;
+fs.writeFileSync(builtManifestPath, JSON.stringify(builtManifest, null, 2));
+
 const distDir = path.join(__dirname, '../dist');
 
 // Submit to Firefox Add-ons
-console.log(`\n${isDryRun ? 'Dry run: ' : ''}Submitting to Firefox Add-ons...`);
+console.log('\nSubmitting to Firefox Add-ons...');
 try {
     execSync(
         'npx web-ext sign ' +
         '--source-dir ./dist/build ' +
         `--artifacts-dir ${distDir} ` +
-        `--channel ${isDryRun ? 'unlisted' : 'listed'} ` +
+        '--channel listed ' +
         `--amo-metadata ${metadataPath}`,
         // web-ext reads WEB_EXT_<OPTION>; on the command line the secret would show in `ps`.
         {
@@ -61,11 +65,7 @@ try {
             env: { ...process.env, WEB_EXT_API_KEY: process.env.AMO_JWT_ISSUER, WEB_EXT_API_SECRET: process.env.AMO_JWT_SECRET },
         }
     );
-    console.log(`\n✅ Extension successfully ${isDryRun ? 'validated' : 'submitted'} to Firefox Add-ons!`);
-    if (isDryRun) {
-        console.log('\nThis was a dry run. The extension was not actually published.');
-        console.log('Run without --dry-run to publish for real.');
-    }
+    console.log('\n✅ Extension submitted to Firefox Add-ons!');
 } catch (error) {
     console.error('\n❌ Failed to submit extension:', error.message);
     process.exit(1);

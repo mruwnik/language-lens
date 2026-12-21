@@ -10,14 +10,14 @@
 
 ## Firefox
 
-Automated: copy `.env.example` to `.env`, fill in the AMO API credentials from
-https://addons.mozilla.org/developers/addon/api/key/, then run `npm run submit:firefox`.
-It builds the package and signs it as a listed version, with `docs/amo-listing.md` as the description.
+Copy `.env.example` to `.env` and fill in the AMO API credentials from
+https://addons.mozilla.org/developers/addon/api/key/.
 
-`npm run submit:firefox:dry` is not a dry run: it uploads a real unlisted version.
-
-Manual: upload `dist/language-lens-firefox.zip` as a new version in the
-[Developer Hub](https://addons.mozilla.org/developers/).
+- **Self-hosted (auto-updating):** bump the version, then `npm run release:firefox`. It signs the
+  build as an unlisted version and pushes the xpi plus `updates.json` to the `updates` branch.
+  Installed copies find it through the manifest's `update_url` (Firefox checks daily).
+- **AMO listing:** `npm run submit:firefox` signs a listed version with `docs/amo-listing.md` as
+  the description. It strips `update_url`, which AMO refuses on listed versions.
 
 ## Chrome
 
